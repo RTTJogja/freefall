@@ -112,6 +112,7 @@ struct SettingsView: View {
             startupSection
             safetySection
             brainSection
+            serverSections
             Section(header: FormHeader("Setup")) {
                 LabeledContent("Onboarding") {
                     Button("Run onboarding again") { state.runOnboarding() }
@@ -171,20 +172,19 @@ struct SettingsView: View {
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            LabeledContent("Provider and model") {
-                HStack {
-                    Picker("", selection: Binding(get: { state.provider }, set: { name in
-                        state.provider = name
-                        state.model = ModelChoice.preselectedModel(provider: name)
-                        state.brainSettingsChanged()
-                    })) {
-                        ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 110)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
-                        .onSubmit { state.brainSettingsChanged() }
+            Picker("Provider", selection: Binding(get: { draftScreen ? ModelServer.provider : state.provider }, set: { name in
+                draftScreen = name == ModelServer.provider
+                if !draftScreen {
+                    state.endLive(notify: true)
+                    state.chooseModel(name)
                 }
+            })) {
+                ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
             }
-            ModelPicksNote(provider: state.provider, model: state.model)
+            if !editingScreen {
+                TextField("Model", text: $state.model).font(T.mono).onSubmit { state.brainSettingsChanged() }
+                ModelPicksNote(provider: state.provider, model: state.model)
+            }
             ChatGPTPlanRow(state: state)
         }
     }
@@ -207,9 +207,46 @@ struct SettingsView: View {
     @ViewState var keyDraft = KeychainDraft()
     @ViewState var keyAccount = "OPENAI_API_KEY"
 
+    @ViewState var draftScreen = false
+    @ViewState var draftLive: String?
+    var editingScreen: Bool { draftScreen || state.provider == ModelServer.provider }
+    var liveVendor: String { draftLive ?? String(state.liveProvider.prefix { $0 != ":" }) }
+
+    @ViewBuilder var serverSections: some View {
+        if editingScreen {
+            ModelServerEditor(state: state, server: .screen)
+                .onChange(of: state.provider) { _, _ in draftScreen = false }
+        }
+        Section(header: FormHeader("Live voice")) {
+            Picker("Live provider", selection: Binding(get: { liveVendor }, set: { vendor in
+                draftLive = vendor
+                guard ModelServer(rawValue: vendor) == nil else { return }
+                state.endLive(notify: true)
+                switch vendor {
+                case "openai-realtime": state.liveProvider = "openai-realtime:gpt-realtime-2.1"
+                case "gemini-duplex": state.liveProvider = "gemini-duplex:gemini-live-duplex-1"
+                default: state.liveProvider = LiveProviders.appDefault
+                }
+                state.applyBrainSettings()
+            })) {
+                Text("Gemini Live").tag("gemini-live")
+                Text("Gemini Duplex").tag("gemini-duplex")
+                Text("OpenAI Realtime").tag("openai-realtime")
+                Text("OpenAI Realtime Compatible").tag(ModelServer.realtime.rawValue)
+                Text("NVIDIA VoiceChat").tag(ModelServer.voiceChat.rawValue)
+            }
+            Text("Active: \(state.liveProvider). Enable Speak replies in Voice for audio. Apply a custom server before starting Live.")
+                .font(T.callout).foregroundStyle(P.ink2)
+        }
+        if let server = ModelServer(rawValue: liveVendor) {
+            ModelServerEditor(state: state, server: server).id(server)
+        }
+    }
+
     var models: some View {
         Form {
             brainSection
+            serverSections
             Section(header: FormHeader("API keys")) {
                 Picker("Key", selection: $keyAccount) {
                     ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }

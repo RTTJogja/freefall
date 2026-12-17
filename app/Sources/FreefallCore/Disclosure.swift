@@ -62,6 +62,7 @@ public enum Disclosure {
     /// Servers the user runs: named only when their address is not loopback.
     private static let selfHosted: [String: String] = [
         "ollama": "Ollama", "lmstudio": "LM Studio", "vllm": "vLLM", "nemotron": "Nemotron", "openai-compatible": "model",
+        "realtime-compatible": "Realtime", "voicechat": "VoiceChat",
     ]
 
     /// Stands in for the speech-to-text of an older brain that reports its
@@ -113,8 +114,10 @@ public enum Disclosure {
         func add(_ name: String?) { if let name, !out.contains(name) { out.append(name) } }
         add(plannerName(provider: provider, model: model))
         if BrainLaunch.provider(named: provider).vendor == "ollama" { add(localServer(baseURL: localBaseURL)) }
+        if provider == ModelServer.provider { add(recipient(spec: "openai-compatible", baseURL: baseURL)) }
         if !voiceLocal, let live = liveProvider, let vendor = live.split(separator: ":").first {
-            add(company(vendor: String(vendor)))
+            if ModelServer(rawValue: String(vendor)) != nil { add(recipient(spec: live, baseURL: baseURL)) }
+            else { add(company(vendor: String(vendor))) }
         }
         add(deciderCompany(decider))
         if openAIKey { add("OpenAI") }

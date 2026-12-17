@@ -33,7 +33,14 @@ from ..types import Frame, ToolSpec
 from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
 from .resolve import Found, Resolver
 
-LIVE_PROMPT = f"""You are Freefall, a voice and screen assistant on the user's {"Windows PC" if sys.platform == "win32" else "Mac"}. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
+def live_prompt(*, audio_only: bool = False) -> str:
+    context = (
+        "You hear the user but cannot see the screen. Use find and act with named targets. Never claim to see the screen."
+        if audio_only
+        else "You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen)."
+    )
+    delegation = "poll status for results" if audio_only else "it works while you keep talking; you get a note when it ends"
+    return f"""You are Freefall, a voice and screen assistant on the user's {"Windows PC" if sys.platform == "win32" else "Mac"}. {context}
 
 Act with tools as soon as the request is clear, even mid-sentence; harmless steps need no permission. Keep spoken replies to a few words and never read out coordinates.
 
@@ -50,10 +57,12 @@ Tools:
     circle @"target" 30    step 1 @"target" "Type here"    label @"target" "This one"    arrow 40 40 @"target"
     answer "a written answer with details"    clear
   @"target" becomes the target's centre. Drawings fade after a few seconds; Esc clears them.
-- task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
+- task(op, text): op "delegate" hands long or multi-app jobs to the planner ({delegation}), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
 If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word."""
 
+
+LIVE_PROMPT = live_prompt()
 ACT_LINE_LIMIT = 12
 OUT_RATE = 24_000  # the agent's voice, PCM16 mono, to the client
 # Agent voice counts as still playing this long after its estimated end:
@@ -267,6 +276,7 @@ class LiveAgent:
     ):
         self.s = session
         self.backend = backend
+        self.audio_only = getattr(backend, "audio_only", False) is True
         self.resolver = resolver
         self.decider = decider
         self.crop_below = crop_below
@@ -316,7 +326,7 @@ class LiveAgent:
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
-        await self.backend.connect(LIVE_PROMPT, TOOLS)
+        await self.backend.connect(live_prompt(audio_only=self.audio_only), TOOLS)
         self.metrics.started_t = self.s.clock.now()
         self.loops = [
             asyncio.create_task(self._events()),
@@ -383,6 +393,8 @@ class LiveAgent:
     async def _frames(self) -> None:
         """Change-gated frames at <= the backend's fps (paced by activity);
         crops of small changes for backends that bill each image separately."""
+        if self.audio_only:
+            return
         ring = self.s.ring
         last_seq, last_sent, prev = 0, -1e9, None
         while True:
@@ -749,6 +761,10 @@ class LiveAgent:
         frame = self.s.ring.newest()
         if frame is None:
             return {"ok": False, "error": "no screen frame"}
+        if self.audio_only and getattr(self.decider, "name", None) == "local":
+            # The offline checker cannot inspect a frame. Its neutral 0.5
+            # would otherwise be reported as a positive visual confirmation.
+            return {"ok": False, "error": "no visual verifier configured; use find to check a named control"}
         q = Question(name="check", kind="predicate", instructions=question or "Is the task done?")
         async with asyncio.timeout(8):
             answers = await self.decider.decide([q], images=[frame])
@@ -772,6 +788,8 @@ class LiveAgent:
                 t = await s.start(text, user=False)
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
+            if self.audio_only:
+                return {"ok": True, "task_id": t["task_id"], "state": t["state"], "note": "poll task status"}
             watcher = asyncio.create_task(self._watch_delegate(t["task_id"]))
             self.tasks.add(watcher)
             watcher.add_done_callback(self.tasks.discard)

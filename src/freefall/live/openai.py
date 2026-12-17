@@ -52,6 +52,7 @@ class OpenAIRealtimeBackend:
     prefers_crops = True
     keep_images = 2
     vendor = "openai"
+    requires_key = True
     function_call_event = "response.output_item.done"
 
     def __init__(
@@ -64,7 +65,7 @@ class OpenAIRealtimeBackend:
         speak: bool = False,
         transcribe: str | None = "gpt-4o-mini-transcribe",
     ):
-        if not api_key:
+        if self.requires_key and not api_key:
             raise ProviderError(f"no {self.vendor} API key")
         self.model = model
         self.name = f"{self.vendor}-realtime:{model}"
@@ -111,15 +112,17 @@ class OpenAIRealtimeBackend:
         }
         return {"type": "session.update", "session": session}
 
-    async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
-        url = self.url()
-        self._cm = connect(
+    def _connection(self, url: str):
+        return connect(
             url,
             ssl=ssl.create_default_context(cafile=certifi.where()),
             additional_headers={"Authorization": f"Bearer {self._key}"},
             max_size=16 << 20,
             proxy=ws_proxy(url),
         )
+
+    async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
+        self._cm = self._connection(self.url())
         self._ws = await self._cm.__aenter__()
         await self._send(self.session_update(system, tools))
         self._images.clear()
@@ -179,13 +182,16 @@ class OpenAIRealtimeBackend:
         )
         await self._send({"type": "response.create"})
 
-    async def send_tool_result(self, call_id: str, name: str, result: dict) -> None:
+    async def _send_result(self, call_id: str, result: dict) -> None:
         await self._send(
             {
                 "type": "conversation.item.create",
                 "item": {"type": "function_call_output", "call_id": call_id, "output": json.dumps(result)},
             }
         )
+
+    async def send_tool_result(self, call_id: str, name: str, result: dict) -> None:
+        await self._send_result(call_id, result)
         await self._send({"type": "response.create"})
 
     async def events(self) -> AsyncIterator[LiveEvent]:

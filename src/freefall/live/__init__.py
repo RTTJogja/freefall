@@ -36,6 +36,8 @@ LIVE_VENDORS = {
     "openai-realtime": "openai",
     "realtime": "openai",
     "openai": "openai",
+    "realtime-compatible": "compatible",
+    "voicechat": "compatible",
     "qwen": "qwen",
     "qwen-omni": "qwen",
     "dashscope": "qwen",
@@ -49,6 +51,8 @@ def make_backend(spec: str | None, config, **kw) -> LiveBackend:
     if mod is None:
         raise ValueError(f"unknown live provider {vendor!r}; known: {', '.join(sorted(LIVE_VENDORS))}")
     module = importlib.import_module(f"{__name__}.{mod}")
+    if mod == "compatible":
+        kw["vendor"] = vendor
     return module.create(model, config, **kw)
 
 

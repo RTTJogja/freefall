@@ -1465,7 +1465,11 @@ class Session:
         for n, candidate in enumerate(candidates):
             backend = None
             try:
-                backend = make_backend(candidate, cfg, silence_ms=cfg.live_silence_ms)
+                vendor = split_spec(candidate)[0]
+                options = {}
+                if vendor in {"openai-realtime", "openai", "realtime", "realtime-compatible"}:
+                    options["speak"] = speak
+                backend = make_backend(candidate, cfg, silence_ms=cfg.live_silence_ms, **options)
                 grounder = None
                 if cfg.grounder:
                     try:

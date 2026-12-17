@@ -346,6 +346,9 @@ final class AppState: ObservableObject {
             brainSettingsChanged()
         }
     }
+    @Published var serverURLs: [String: String] {
+        didSet { defaults.set(serverURLs, forKey: "serverURLs") }
+    }
     @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
     /// One line about the brain: who runs it, or what went wrong, in plain words.
     @Published var brainNote: String?
@@ -507,6 +510,7 @@ final class AppState: ObservableObject {
         privateApp = d.string(forKey: "privateApp") ?? ""
         consent = Disclosure.Consent()
         speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
+        serverURLs = d.dictionary(forKey: "serverURLs") as? [String: String] ?? [:]
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
@@ -550,7 +554,38 @@ final class AppState: ObservableObject {
     /// The voice is set to stay on this Mac: the Whisper server or a speech
     /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
     var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
+    var brainArguments: [String] {
+        var args = BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
+        if !firstLook && provider == ModelServer.provider { args.append("--only-named-hosted") }
+        return args
+    }
+
+    var activeServers: [ModelServer: String] {
+        guard !firstLook else { return [:] }
+        var urls: [ModelServer: String] = [:]
+        for server in ModelServer.allCases {
+            let selected = server == .screen ? provider == ModelServer.provider : liveProvider.hasPrefix(server.rawValue + ":")
+            if selected { urls[server] = server.base(brainBaseURL(vendor: server.rawValue) ?? "") ?? server.defaultURL }
+        }
+        return urls
+    }
+
+    var serverKeyAccounts: [String: String] {
+        Dictionary(uniqueKeysWithValues: activeServers.map { ($0.key.keyName, $0.key.account($0.value)) })
+    }
+
+    var serverEnvironment: [String: String] {
+        let servers = activeServers
+        var env = Dictionary(uniqueKeysWithValues: servers.map { ($0.key.urlName, $0.value) })
+        if servers[.screen] != nil {
+            env["FREEFALL_PROVIDER"] = providerSpec
+            env["FREEFALL_GROUNDER"] = providerSpec
+        } else if !servers.isEmpty {
+            env["FREEFALL_GROUNDER"] = ""  // accessibility only, no implicit hosted vision model
+        }
+        if servers[.voiceChat] != nil || servers[.realtime] != nil { env["FREEFALL_LIVE_PROVIDER"] = liveProvider }
+        return env
+    }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.
@@ -610,12 +645,16 @@ final class AppState: ObservableObject {
     /// its config file); nil for the company's own API. The onboarding key
     /// check sends the key there, as the brain will.
     func brainBaseURL(vendor: String) -> String? {
-        Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment, configText: brainConfigText)
+        if let server = ModelServer(rawValue: vendor), let url = serverURLs[vendor] { return server.base(url) }
+        return Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment, configText: brainConfigText)
     }
 
     /// Who receives per-app notes (the planner only), named like the disclosure.
     var notesRecipient: String? {
-        Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL)
+        if provider == ModelServer.provider {
+            return Disclosure.recipient(spec: providerSpec, baseURL: brainBaseURL)
+        }
+        return Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL)
     }
 
     var disclosureText: String {
@@ -811,9 +850,16 @@ final class AppState: ObservableObject {
     /// the main queue; replaced in tests so no real brain starts.
     lazy var ensureBrain: (String, @escaping (BrainProcess.Outcome) -> Void) -> Void = { [unowned self] url, done in
         let accounts = self.brainAccounts
+        let overrides = self.serverEnvironment
+        let serverKeys = self.serverKeyAccounts
         let read = self.brainKeys
         self.brain.ensure(brainURL: url, providerSpec: self.brainProviderSpec, arguments: self.brainArguments,
-                          keys: { read(accounts) }, done: done)
+                          overrides: overrides, keys: {
+            let saved = read(accounts + Array(serverKeys.values))
+            var keys = saved.filter { accounts.contains($0.key) }
+            for (variable, account) in serverKeys { keys[variable] = saved[account] }
+            return keys
+        }, done: done)
     }
 
     /// No session can open (the brain did not start, for example after a

@@ -1,0 +1,19 @@
+# Freefall with a separate GPU computer
+
+The Mac app runs the Freefall brain, capture and input locally. Run the inference services on the GPU computer. The installer contains no models.
+
+1. Open the DMG on an Apple silicon Mac running macOS 14 or later and drag Freefall to Applications. This preview is ad-hoc signed and unnotarized. If you trust the download and macOS blocks it, check **System Settings → Privacy & Security → Open Anyway** after the first open attempt.
+2. Finish onboarding with Demo if needed. In **Settings → Models**, keep the Brain address on the Mac and automatic startup enabled.
+3. Select **OpenAI Compatible**. Enter your model server's HTTPS base URL, such as `https://gpu.example.com/v1`, and its optional bearer key. **Load models** requests only the model list. Select the exact vision model ID or enter it manually, then choose **Apply server**. Try a typed request in Dry Run first. The server must accept images and stream Chat Completions. Holo-3.1-4B is one candidate.
+4. For continuous voice, choose **NVIDIA VoiceChat** with a [NeMo-Speech.cpp VoiceChat server](https://github.com/NVIDIA/NeMo-Speech.cpp/blob/main/docs/s2s/README.md), or **OpenAI Realtime Compatible** with a server supporting Realtime WebSocket audio, image input and function calls. Enter its URL and optional key separately and apply it. A Chat Completions endpoint alone cannot handle Live. VoiceChat receives audio and tool results. Freefall locates controls through macOS accessibility and can send screenshots to the selected screen model.
+5. Enable **Voice → Speak replies** for audible feedback. Turn on **Live** in the popover. A setting that keeps microphone audio on the Mac prevents Live. Push-to-talk transcription is configured separately. Choosing the custom screen provider disables implicit hosted speech transcription and safety checks. Explicitly configured services still apply.
+
+## If the servers only offer HTTP
+
+For a GPU machine running SSH, forward both loopback ports in a Terminal window on your Mac. Replace the username, host and ports with your own. Keep the tunnel open while using Freefall.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8000:127.0.0.1:8000 -L 127.0.0.1:8080:127.0.0.1:8080 user@gpu-host
+```
+
+Use `http://127.0.0.1:8000/v1` for the screen server and `http://127.0.0.1:8080/v1` for VoiceChat. Loopback addresses appear local to Freefall even when SSH forwards data to another computer. Only forward to a host you trust. Use HTTPS for direct remote connections. Keep credentials out of URLs. Keys are saved separately for each address and protocol in the login Keychain.
