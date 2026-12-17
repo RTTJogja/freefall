@@ -63,7 +63,7 @@ struct ModelServerEditor: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             } else {
                 Text(server == .voiceChat
-                    ? "Use a NeMo-Speech.cpp VoiceChat server. It hears your mic and calls tools. Freefall uses accessibility and your screen model to locate controls."
+                    ? "VoiceChat hears your microphone. When you ask about the screen, Freefall sends a snapshot to the separate vision model. Enable Speak replies in Voice for audio."
                     : "Requires a Realtime WebSocket with audio, images and tools. When speech transcription is off, push to talk uses this server on release. Live listens continuously.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
@@ -114,7 +114,7 @@ struct ModelServerEditor: View {
         switch server {
         case .screen: status = "Saved. Ready to try a task."
         case .realtime: status = "Saved. Check Settings → Voice for push to talk, or turn on Live."
-        case .voiceChat: status = "Saved. Turn on Live to connect."
+        case .voiceChat: status = "Saved. Hold the talk keys or turn on Live."
         }
         if state.session != nil && !state.disclosureAccepted {
             state.connect()  // closes the old session and asks before any capture for the new host

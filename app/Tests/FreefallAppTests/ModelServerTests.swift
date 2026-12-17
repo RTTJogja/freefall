@@ -42,6 +42,8 @@ struct ModelServerTests {
         #expect(s.realtimeTalk == nil)
         s.brainReportsSTT = "off"
         s.liveProvider = "voicechat:nemotron"
+        #expect(s.realtimeTalk == s.liveProvider)
+        s.liveProvider = LiveProviders.appDefault
         #expect(s.realtimeTalk == nil)
     }
 

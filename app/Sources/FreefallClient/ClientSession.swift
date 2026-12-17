@@ -122,7 +122,7 @@ public final class ClientSession {
     public var confirmCountdown: Double
     /// Live voice playback, copied from `config` so turning spoken replies off
     /// in Settings silences the session that is already open.
-    public var speakLive: Bool { didSet { if oldValue, !speakLive { voice.flush() } } }
+    public var speakLive: Bool { didSet { if oldValue, !speakLive { flushLiveAudio() } } }
     public var events = SessionEvents()
     public let clock = SessionClock()
     public let executor: Executor
@@ -175,6 +175,7 @@ public final class ClientSession {
     /// counts Live alone. Read on the main thread, where brain events land.
     public var microphoneOpen: (() -> Bool)?
     lazy var voice = VoicePlayer()
+    private var screenVoice: SystemSpeech?
     var lastState: ClientState?
     var lastFocus: (role: String, title: String, context: String)?
     var lastFocusAfter: String?  // the last command run when `lastFocus` was read
@@ -249,7 +250,12 @@ public final class ClientSession {
     }
 
     /// Silence now (talk shortcut, Esc). Queued lines are dropped too.
-    public func stopSpeaking() { speaker?.stop(); voice.flush() }
+    public func stopSpeaking() { speaker?.stop(); flushLiveAudio() }
+
+    private func flushLiveAudio() {
+        voice.flush()
+        screenVoice?.stop()
+    }
 
     /// One Esc: stop talking and wipe the drawings (the brain hears it).
     /// Esc twice still stops everything.
@@ -319,6 +325,7 @@ public final class ClientSession {
     }
 
     public func close() {
+        screenVoice?.stop()
         stopped = true
         connection.onEvent = nil
         connection.onOpen = nil
@@ -643,7 +650,7 @@ public final class ClientSession {
 
     public func stopLive() {
         send(EventType.liveStop, [String: String]())
-        voice.flush()
+        flushLiveAudio()
     }
 
     func answerAX(_ q: AXQuery) {
@@ -953,7 +960,7 @@ public final class ClientSession {
         case EventType.liveState:
             if let l = try? env.payload(LiveState.self) {
                 live = l.on ? l : nil
-                if !l.on { voice.flush() }
+                if !l.on { flushLiveAudio() }
                 overlay?.model.set(state: l.on && config.sendsMicrophone ? .listening : .idle)
                 if let e = l.error { overlay?.model.showError(e) }
                 events.liveState(l)
@@ -961,11 +968,17 @@ public final class ClientSession {
         case EventType.liveTranscript:
             if let t = try? env.payload(LiveTranscript.self) {
                 if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
+                if t.role == "agent", t.local_voice == true, t.final == true, speakLive, !stopped {
+                    flushLiveAudio()
+                    if screenVoice == nil { screenVoice = SystemSpeech() }
+                    screenVoice?.speak(t.text)
+                }
                 events.liveTranscript(t)
             }
         case EventType.liveActivity:
             if let a = try? env.payload(LiveActivity.self) {
-                if a.interrupted == true { voice.flush() }
+                if a.interrupted == true { flushLiveAudio() }
+                if a.who == "user", a.active { screenVoice?.stop() }
                 if a.who == "user", a.active, !busy { overlay?.model.set(state: .listening) }
                 events.liveActivity(a)
             }
@@ -1371,7 +1384,7 @@ public final class ClientSession {
         queue.removeAll()
         insertPending = false
         if scope == .escape {
-            voice.flush()
+            flushLiveAudio()
             escapePressed()
         }
         inFlight = nil

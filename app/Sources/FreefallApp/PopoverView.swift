@@ -238,6 +238,9 @@ struct PopoverView: View {
                 Text("Live").font(T.label).foregroundStyle(P.ink)
                 Text(state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts")
                     .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
+                if state.live, let heard = state.liveHeard, !heard.isEmpty {
+                    Text("Heard “\(heard)”").font(T.caption).foregroundStyle(P.ink).lineLimit(2)
+                }
             }
             Spacer()
             Toggle("", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))

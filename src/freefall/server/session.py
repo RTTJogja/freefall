@@ -787,7 +787,7 @@ class Session:
                         not self.owner
                         or self.cfg.stt != "off"
                         or d["realtime"] != self.cfg.live_provider
-                        or split_spec(self.cfg.live_provider)[0] != "realtime-compatible"
+                        or split_spec(self.cfg.live_provider)[0] not in {"realtime-compatible", "voicechat"}
                     ):
                         await self.audio_error("Check your Realtime voice settings.", "Realtime turn refused")
                         return
@@ -1451,6 +1451,7 @@ class Session:
 
     async def realtime_talk(self, pcm, frame, speak):
         from ..live import make_backend
+        from ..live.compatible import resolve_voicechat
 
         if not heard_speech(pcm, 24000):
             await self.emit("error", code="audio", message="No speech heard")
@@ -1461,6 +1462,7 @@ class Session:
             await self.label("Thinking")
         try:
             backend = make_backend(self.cfg.live_provider, self.cfg, speak=speak, push_to_talk=True)
+            backend = await resolve_voicechat(backend)
             agent = self.live_agent(backend, speak)
             try:
                 async with asyncio.timeout(90):
@@ -1525,6 +1527,10 @@ class Session:
                 if vendor in {"openai-realtime", "openai", "realtime", "realtime-compatible"}:
                     options["speak"] = speak
                 backend = make_backend(candidate, cfg, silence_ms=cfg.live_silence_ms, **options)
+                if vendor == "realtime-compatible":
+                    from ..live.compatible import resolve_voicechat
+
+                    backend = await resolve_voicechat(backend)
                 agent = self.live_agent(backend, speak)
                 await agent.start()
                 break
@@ -1547,7 +1553,13 @@ class Session:
         self.live = agent
         self.drop_audio()
         self.audio_overflow = False
-        await self.emit("live.state", on=True, provider=backend.name, fps=backend.max_fps, audio_rate=24000)
+        await self.emit(
+            "live.state",
+            on=True,
+            provider=backend.name,
+            fps=0 if agent.audio_only else backend.max_fps,
+            audio_rate=24000,
+        )
         # Listening tells clients to drop pending commands and release held input.
         if not self.turn_busy():
             await self.label("Listening")

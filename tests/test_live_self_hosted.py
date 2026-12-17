@@ -183,3 +183,172 @@ def test_talk_rejects_unapproved_servers_local_speech_and_silence(monkeypatch):
         await s.close()
 
     asyncio.run(run())
+
+
+def test_native_live_screen_and_action(monkeypatch):
+    """A saved OpenAI URL points to native VoiceChat and a separate vision model."""
+    from http import HTTPStatus
+
+    import httpx
+
+    from freefall.providers import _http
+
+    requests = []
+    frames = []
+    heard = asyncio.Event()
+    acted = asyncio.Event()
+    question = "Can you tell me what's opening in my screen here?"
+    command = "Please click Releases"
+
+    def process_request(conn, req):
+        requests.append((req.path, req.headers.get("Authorization")))
+        if req.path == "/v1/realtime/health":
+            return conn.respond(
+                HTTPStatus.OK,
+                json.dumps({"service": "nemotron-voicechat-websocket-server", "mode": "native", "status": "ok"}),
+            )
+        return None
+
+    async def host(ws):
+        frames.append(json.loads(await ws.recv()))
+        frames.append(json.loads(await ws.recv()))
+        await ws.send(json.dumps(dict(type="response.output_audio_transcript.delta", delta="I am listening.")))
+        await ws.send(json.dumps(dict(type="input_audio_buffer.speech_started")))
+        await ws.send(
+            json.dumps(dict(type="conversation.item.input_audio_transcription.completed", transcript=question))
+        )
+        await ws.send(json.dumps(dict(type="response.output_audio_transcript.delta", delta="I am listening.")))
+        await ws.send(json.dumps(dict(type="response.output_audio.delta", delta="AAE=")))
+        await ws.send(json.dumps(dict(type="response.output_audio_transcript.done", transcript="I am listening.")))
+        await heard.wait()
+        await ws.send(json.dumps(dict(type="input_audio_buffer.speech_started")))
+        await ws.send(
+            json.dumps(dict(type="conversation.item.input_audio_transcription.completed", transcript=command))
+        )
+        await ws.send(
+            json.dumps(
+                dict(
+                    type="response.function_call_arguments.done",
+                    name="act",
+                    arguments='{"lines":["click 1 2"]}',
+                    call_id="late",
+                )
+            )
+        )
+        frames.append(json.loads(await ws.recv()))
+        await acted.wait()
+        await ws.send(json.dumps(dict(type="error", error={"code": "bad_audio"})))
+        await ws.send("invalid json")
+        await ws.wait_closed()
+
+    vision = []
+
+    def answer(req):
+        vision.append((str(req.url), req.headers.get("Authorization"), json.loads(req.content)))
+        event = {"choices": [{"delta": {"content": "GitHub Releases is open."}}]}
+        return httpx.Response(200, text="data: " + json.dumps(event) + "\n\ndata: [DONE]\n\n")
+
+    async def run():
+        async with (
+            serve(host, "127.0.0.1", 0, process_request=process_request) as server,
+            httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client,
+        ):
+            monkeypatch.setattr(_http, "client", lambda url: client)
+            monkeypatch.setenv(
+                "FREEFALL_REALTIME_COMPATIBLE_BASE_URL", f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
+            )
+            monkeypatch.setenv("REALTIME_COMPATIBLE_API_KEY", "voice")
+            monkeypatch.setenv("FREEFALL_OPENAI_COMPATIBLE_BASE_URL", "https://screen.invalid/v1")
+            monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "vision")
+            s = talk_session()
+            s.cfg.live_provider = "realtime-compatible:NVIDIA-NemotronLabs-VoiceChat-11B"
+            s.cfg.provider = s.cfg.grounder = "openai-compatible:screen"
+            s.ring.push(Frame(b"x", 1, 1, t=0))
+
+            async def emit(kind, **data):
+                if kind == "live.transcript" and data.get("local_voice"):
+                    heard.set()
+
+            s.emit.side_effect = emit
+            s.start = AsyncMock(side_effect=lambda *args, **kw: acted.set())
+            try:
+                await s.live_start(speak=True)
+                agent = s.live
+                assert agent.audio_only and agent.duplex
+                agent.feed_audio(bytes(1920))
+                await agent.loops[0]
+                assert s.live is None
+                s.emit.assert_any_await(
+                    "live.transcript", role="agent", text="GitHub Releases is open.", final=True, local_voice=True
+                )
+                s.emit.assert_any_await("error", code="live", message="Live server: bad_audio")
+                assert "I am listening" not in str(s.emit.await_args_list)
+                s.emit_media.assert_not_awaited()
+                s.start.assert_awaited_once_with(command, user=False)
+            finally:
+                heard.set()
+                acted.set()
+                await s.close()
+
+    asyncio.run(asyncio.wait_for(run(), timeout=8))
+    assert requests == [("/v1/realtime/health", None), ("/v1/realtime", "Bearer voice")]
+    assert len(vision) == 1
+    url, key, body = vision[0]
+    assert (url, key) == ("https://screen.invalid/v1/chat/completions", "Bearer vision")
+    assert body["model"] == "screen"
+    assert body["messages"][-1]["content"][0]["type"] == "image_url"
+    assert body["messages"][-1]["content"][1]["text"] == question
+    assert "video (" not in frames[0]["session"]["instructions"]
+    assert frames[1]["type"] == "input_audio_buffer.append"
+    assert frames[2]["item"]["type"] == "function_call_output"
+    assert json.loads(frames[2]["item"]["output"])["ok"] is False
+
+
+def test_native_push_to_talk_and_held_frame(monkeypatch):
+    async def host(ws):
+        await ws.recv()
+        await ws.recv()
+        await ws.send(
+            json.dumps(
+                dict(type="conversation.item.input_audio_transcription.completed", transcript="What is on my screen?")
+            )
+        )
+        await ws.wait_closed()
+
+    async def run():
+        async with serve(host, "127.0.0.1", 0) as server:
+            monkeypatch.setenv(
+                "FREEFALL_VOICECHAT_BASE_URL", f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
+            )
+            s = talk_session()
+            s.cfg.live_provider = "voicechat:nemotron"
+            s.ring.push(Frame(b"x", 1, 1, t=0))
+            s.frames_held = ("private", 0)
+            await release(s, b"\x10\x10" * 6000)
+            s.emit.assert_any_await("error", code="live", message="screen capture paused")
+            await s.close()
+
+    asyncio.run(asyncio.wait_for(run(), timeout=5))
+
+
+def test_voicechat_keeps_the_beginning_of_normal_replies_and_resets_each_turn(monkeypatch):
+    monkeypatch.setenv("FREEFALL_VOICECHAT_BASE_URL", "http://127.0.0.1:8080/v1")
+
+    async def run():
+        s = talk_session()
+        agent = s.live_agent(make_backend("voicechat:nemotron", s.cfg), True)
+        await agent._on_event(LiveEvent("audio_out", audio=b"greeting"))
+        await agent._on_event(LiveEvent("activity", active=True))
+        await agent._on_event(LiveEvent("transcript_in", text="What color"))
+        await agent._on_event(LiveEvent("audio_out", audio=b"first"))
+        await agent._on_event(LiveEvent("transcript_out", text="The"))
+        s.emit_media.assert_not_awaited()
+        await agent._on_event(LiveEvent("transcript_in", text="What color is the sky?", final=True))
+        await agent._on_event(LiveEvent("transcript_out", text=" sky is blue."))
+        await agent._on_event(LiveEvent("turn_complete"))
+        s.emit_media.assert_awaited_once_with(3, b"first")
+        s.emit.assert_any_await("live.transcript", role="agent", text="The sky is blue.", final=True)
+        assert not agent.agent_text
+        await s.close()
+
+    asyncio.run(run())

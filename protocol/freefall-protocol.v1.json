@@ -530,7 +530,7 @@
     "LiveTranscript": {
       "x-events": ["live.transcript"], "x-direction": "brain-to-client", "x-swift": "LiveTranscript",
       "type": "object", "required": ["role", "text"], "additionalProperties": false,
-      "properties": {"role": {"enum": ["user", "agent"]}, "text": {"type": "string"}, "final": {"type": "boolean"}},
+      "properties": {"role": {"enum": ["user", "agent"]}, "text": {"type": "string"}, "final": {"type": "boolean"}, "local_voice": {"type": "boolean", "description": "Read this final screen answer with on-device speech when spoken replies are enabled."}},
       "examples": [{"role": "agent", "text": "Opening the search field", "final": false}]
     },
     "LiveActivity": {

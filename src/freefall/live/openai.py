@@ -205,6 +205,9 @@ class OpenAIRealtimeBackend:
             kind = ev.get("type", "")
             if kind in ("response.output_text.delta", "response.output_audio_transcript.delta"):
                 yield LiveEvent("transcript_out", text=ev.get("delta", ""))
+            elif kind == "response.output_audio_transcript.done" and self.vendor == "voicechat":
+                # Native VoiceChat keeps one response open across many turns.
+                yield LiveEvent("turn_complete")
             elif kind == "response.output_audio.delta":
                 yield LiveEvent("audio_out", audio=base64.b64decode(ev.get("delta", "")))
             elif kind == "conversation.item.input_audio_transcription.delta":
@@ -222,8 +225,9 @@ class OpenAIRealtimeBackend:
                     if ev.get("type") != "function_call" or ev.get("status") != "completed":
                         continue
                 try:
-                    args = json.loads(ev.get("arguments") or "{}")
-                except ValueError:
+                    raw = ev.get("arguments") or "{}"
+                    args = raw if isinstance(raw, dict) else json.loads(raw)
+                except (TypeError, ValueError):
                     args = {"_raw": ev.get("arguments")}
                 yield LiveEvent("tool_call", call_id=ev.get("call_id", ""), name=ev.get("name", ""), args=args)
             elif kind == "response.done":
@@ -237,7 +241,9 @@ class OpenAIRealtimeBackend:
                 yield LiveEvent("turn_complete")
             elif kind == "error":
                 err = ev.get("error") or {}
-                yield LiveEvent("error", text=str(err.get("code") or err.get("message") or "error"))
+                if isinstance(err, dict):
+                    err = err.get("code") or err.get("message") or "error"
+                yield LiveEvent("error", text=str(err))
 
     async def close(self) -> None:
         cm, self._cm, self._ws = self._cm, None, None

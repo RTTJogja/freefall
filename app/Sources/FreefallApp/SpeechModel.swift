@@ -121,7 +121,7 @@ struct SpeechRecognitionSection: View {
     var body: some View {
         Section(header: FormHeader("Speech recognition")) {
             Picker("Understand speech with", selection: $state.speechModel) {
-                Text(state.realtimeTalk == nil ? "Cloud" : "OpenAI Realtime Compatible").tag("")
+                Text(state.realtimeTalk == nil ? "Cloud" : "Live voice server").tag("")
                 ForEach(LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel }) {
                     Text($0.name + " (on this Mac)").tag($0.id)
                 }
@@ -175,7 +175,10 @@ struct SpeechRecognitionSection: View {
 
     var note: String {
         if let spec = state.realtimeTalk {
-            let model = spec.dropFirst("realtime-compatible:".count)
+            let model = spec.split(separator: ":", maxSplits: 1).last.map(String.init) ?? spec
+            if spec.hasPrefix("voicechat:") || model.lowercased().contains("nemotronlabs-voicechat") || model.lowercased().contains("nemotron-voicechat") {
+                return "Release the talk keys to send your recording to \(model). VoiceChat can ask the screen model about what’s visible."
+            }
             return "Release the talk keys to send your recording and a screen snapshot to \(model). Turn on Live for continuous conversation."
         }
         return state.speechModel.isEmpty

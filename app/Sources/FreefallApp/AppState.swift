@@ -337,6 +337,7 @@ final class AppState: ObservableObject {
     @Published var listening = false
     @Published var live = false
     @Published var liveDetail: String?
+    @Published var liveHeard: String?
     /// The model that transcribes on this Mac (LocalSpeechModel id); "" = in the cloud.
     @Published var speechModel: String {
         didSet {
@@ -560,7 +561,8 @@ final class AppState: ObservableObject {
     /// transcription is off, use our own brain's selected Realtime server.
     var realtimeTalk: String? {
         guard !firstLook, !voiceKeptLocal, !voiceStaysLocal,
-              brainReportsSTT == "off", liveProvider.hasPrefix("realtime-compatible:") else { return nil }
+              brainReportsSTT == "off",
+              liveProvider.hasPrefix("realtime-compatible:") || liveProvider.hasPrefix("voicechat:") else { return nil }
         return liveProvider
     }
 
@@ -1057,7 +1059,12 @@ final class AppState: ObservableObject {
         }
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
-            self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
+            if l.on && l.fps == 0 {
+                self.liveDetail = self.provider == ModelServer.provider
+                    ? "VoiceChat · Vision on request" : "VoiceChat · Audio only"
+            } else {
+                self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
+            }
             if !l.on && self.live { self.endLive(notify: false) }
         }
         s.events.say = { [weak self] text in
@@ -1065,6 +1072,7 @@ final class AppState: ObservableObject {
             self?.showAnswer(text)
         }
         s.events.liveTranscript = { [weak self] t in
+            if t.role == "user", self?.live == true { self?.liveHeard = t.text }
             if t.role == "agent", t.final == true { self?.showAnswer(t.text) }
         }
         s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
@@ -1077,6 +1085,7 @@ final class AppState: ObservableObject {
             self?.commandDone(c, out)
         }
         s.events.error = { [weak self] e in
+            if e.code == "live" { self?.showProblem(e.message) }
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
             // The overlay shows the short line (ClientSession); when that
             // line could not say it all, the card has the whole reason.
@@ -1395,6 +1404,7 @@ final class AppState: ObservableObject {
         guard live else { return }
         live = false
         liveDetail = nil
+        liveHeard = nil
         mic.stop()
         endAudioCapture()
         if notify { session?.stopLive() }

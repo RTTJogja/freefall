@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import ssl
 from urllib.parse import urlencode
 
 import certifi
+import httpx
 from websockets.asyncio.client import connect
 
 from ..config import ws_proxy
@@ -35,12 +38,23 @@ class CompatibleRealtime(OpenAIRealtimeBackend):
             ssl=ssl.create_default_context(cafile=certifi.where()) if url.startswith("wss:") else None,
             additional_headers=headers,
             max_size=16 << 20,
+            close_timeout=1 if self.vendor == "voicechat" else 10,
             proxy=ws_proxy(url),
         )
 
 
 class RealtimeChat(CompatibleRealtime):
     max_fps = 1.0
+
+    @property
+    def audio_only(self):
+        # Even a gateway translating the wire protocol cannot give the
+        # VoiceChat model image input. Keep screenshots on the vision path.
+        return (
+            self.model.lower()
+            .split("/")[-1]
+            .startswith(("nemotron-voicechat", "nvidia-nemotronlabs-voicechat", "nemotronlabs-voicechat"))
+        )
 
     def url(self):
         return super().url() + "?" + urlencode({"model": self.model})
@@ -72,6 +86,7 @@ class VoiceChat(CompatibleRealtime):
     """NeMo-Speech.cpp's Riva protocol accepts audio and tool results only."""
 
     vendor = "voicechat"
+    max_fps = 0.0
     full_duplex = True
     audio_only = True
     function_call_event = "response.function_call_arguments.done"
@@ -97,6 +112,35 @@ class VoiceChat(CompatibleRealtime):
         await self._send_result(call_id, result)
 
 
+async def resolve_voicechat(backend):
+    """An existing Realtime profile may point directly at NeMo-Speech.cpp.
+    Probe only the selected address, without credentials or redirects. A
+    gateway serving the same model may still speak standard Realtime.
+    """
+    if not isinstance(backend, RealtimeChat) or not backend.audio_only:
+        return backend
+    try:
+        async with asyncio.timeout(2), httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
+            async with client.stream("GET", backend.base_url + "/realtime/health") as response:
+                if response.status_code != 200:
+                    return backend
+                data = bytearray()
+                async for chunk in response.aiter_bytes():
+                    data.extend(chunk)
+                    if len(data) > 8192:
+                        return backend
+                health = json.loads(data)
+    except (TimeoutError, httpx.HTTPError, ValueError):
+        return backend
+    if not isinstance(health, dict) or health.get("service") != "nemotron-voicechat-websocket-server":
+        return backend
+    native = VoiceChat(
+        backend.model, api_key=backend._key, base_url=backend.base_url, speak=backend.speak, transcribe=None
+    )
+    native.name = backend.name  # preserve the user's selected profile and its credential scope
+    return native
+
+
 def create(model, config, *, vendor, push_to_talk=False, **kw):
     base = config.base_url(vendor)
     if not base or "?" in base or "#" in base:
@@ -104,7 +148,7 @@ def create(model, config, *, vendor, push_to_talk=False, **kw):
     if not model:
         raise ProviderError(f"set a model for {vendor}")
     cls = VoiceChat if vendor == "voicechat" else RealtimeChat
-    if push_to_talk:
+    if push_to_talk and vendor == "realtime-compatible":
         cls = RealtimeTurn
     backend = cls(model, api_key=config.api_key(vendor), base_url=base, transcribe=None, **kw)
     backend.name = f"{vendor}:{model}"

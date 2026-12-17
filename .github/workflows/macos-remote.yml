@@ -76,4 +76,4 @@ jobs:
           sha256sum -c SHA256SUMS
           gh release create "$TAG" Freefall-macOS.dmg SHA256SUMS --verify-tag --prerelease \
             --title "Freefall for Apple silicon · Remote models" \
-            --notes "macOS 14+ on Apple silicon. Ad-hoc signed and unnotarized. Drag Freefall into Applications. In Settings → Models choose OpenAI Compatible and apply your GPU server URL and model ID. Push to talk now uses your OpenAI Realtime Compatible server when transcription is off. Live continues to support Realtime and NVIDIA VoiceChat. Models run separately. See the [setup guide](https://github.com/$GH_REPO/blob/$TAG/docs/remote-models.md)."
+            --notes "macOS 14+ on Apple silicon. Ad-hoc signed and unnotarized. Drag Freefall into Applications. In Settings → Models choose OpenAI Compatible and apply your GPU server URL and model ID. Fixes Live with native NVIDIA VoiceChat, including detection for compatible profiles, screen questions via the separate vision server and push to talk when transcription is off. Models run separately. See the [setup guide](https://github.com/$GH_REPO/blob/$TAG/docs/remote-models.md)."
