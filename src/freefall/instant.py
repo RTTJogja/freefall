@@ -1,6 +1,7 @@
 """Instant commands: a small English grammar matched before any model call.
 
     open <app or folder>       -> open "<name>"
+    search for <topic> on <site> -> open one encoded search URL for a named site
     scroll up|down [N]         -> scroll X Y 0 DY   (N notches of 3 lines, default 3)
     scroll down a [full] page | page down | scroll up 2 pages | half a page
                                -> scroll X Y 0 DY   (a page is 85% of the frame height)
@@ -32,6 +33,7 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass
+from urllib.parse import quote as url_quote
 
 from .act.keys import parse_combo
 from .platforms import resolve_platform
@@ -54,6 +56,12 @@ _TASKY = re.compile(
 _ARTICLE = re.compile(r"^(a|an|the|my|some|this|that|new)\b", re.I)
 _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
 _POLITE = re.compile(r"^(?:please\s+|hey\s+freefall[,\s]+|freefall[,\s]+|can you\s+|could you\s+)+", re.I)
+_LEAD_IN = re.compile(
+    r"(?:hey|ok|okay|so|well|um|uh|free ?fall|please|just|go ahead and|"
+    r"(?:can|could|would|will) you|i (?:want|need|would like) you to|i['’]d like you to|"
+    r"oke|jadi|tolong|bisa|coba)[\s,.!?]+",
+    re.I,
+)
 # For trailing words (also app, folder and key below), match only the last
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
 _PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
@@ -103,6 +111,7 @@ BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab"})
 _BROWSER_NAMES = frozenset(
     {
         "chrome",
+        "helium",
         "msedge",
         "edge",
         "arc",
@@ -178,6 +187,51 @@ class Intent:
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
 
 
+def spoken_request(text: str) -> str:
+    """Skip only known leading fillers, leaving the actual words and punctuation intact."""
+    text = text.strip()
+    pos = 0
+    while lead := _LEAD_IN.match(text, pos):
+        pos = lead.end()
+    return text[pos:]
+
+
+_SEARCH_SITES = {
+    "wikipedia": "https://en.wikipedia.org/wiki/Special:Search?search=",
+    "youtube": "https://www.youtube.com/results?search_query=",
+    "google": "https://www.google.com/search?q=",
+    "duckduckgo": "https://duckduckgo.com/?q=",
+    "bing": "https://www.bing.com/search?q=",
+}
+
+
+def _site_search(text: str) -> Intent | None:
+    """Only literal searches at a site the user named. No implicit search provider."""
+    request = spoken_request(" ".join(text.split())).rstrip(" .!?,")
+    request = re.sub(
+        r"^(?:open (?:a |the )?new tab|buka tab baru)[,.?! ]+(?:(?:and|with|dan) )?(?:the )?",
+        "",
+        request,
+        flags=re.I,
+    )
+    request = re.sub(r" (?:in a new tab|di tab baru)$", "", request, flags=re.I)
+    match = re.fullmatch(r"(?:search(?: for|ing of)?|look up|find|cari) (.+) (?:on|in|di) (\w+)", request, re.I)
+    if match:
+        topic, site = match.groups()
+    elif match := re.fullmatch(r"search (\w+) for (.+)", request, re.I):
+        site, topic = match.groups()
+    else:
+        return None
+    base = _SEARCH_SITES.get(site.casefold())
+    # Leave follow-up actions, references and ambiguous instructions to the planner.
+    if not base or not re.fullmatch(r"[\w][\w .'+&-]{0,119}", topic):
+        return None
+    if re.search(r"\b(and|then|after|before|instead|it|this|that|dan|lalu|itu|ini)\b", topic, re.I):
+        return None
+    url = base + url_quote(topic, safe="")
+    return Intent("open", text=url) if len(url) <= MAX_LINK_CHARS else None
+
+
 def _quoted(s: str) -> str | None:
     s = s.strip()
     if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'“":
@@ -206,6 +260,8 @@ def match(
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
+    if search := _site_search(text):
+        return search
     # Do this before stripping sentence punctuation: a final dot or ! may
     # belong to the address. Keep multi-part requests on the planner path.
     request = _POLITE.sub("", text.strip())

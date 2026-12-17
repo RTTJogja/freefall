@@ -34,6 +34,7 @@ NOT_BROWSERS = [
     None,  # the brain does not know the app (no target, nothing reported)
 ]
 BROWSERS = [
+    "Helium",
     "Tor Browser",
     "Mullvad Browser",
     "mullvad browser.exe",

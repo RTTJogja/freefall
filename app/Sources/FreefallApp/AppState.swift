@@ -1072,8 +1072,18 @@ final class AppState: ObservableObject {
             self?.showAnswer(text)
         }
         s.events.liveTranscript = { [weak self] t in
-            if t.role == "user", self?.live == true, self?.liveHeard != t.text { self?.liveHeard = t.text }
-            if t.role == "agent", t.final == true { self?.showAnswer(t.text) }
+            guard let self else { return }
+            if t.role == "user", self.live {
+                if self.liveHeard != t.text { self.liveHeard = t.text }
+                // A command may finish without a spoken reply. Don't leave
+                // the last turn's answer under the new request.
+                if t.final == true, self.answer != nil, !self.insertPending {
+                    self.answer = nil
+                    self.answerNote = nil
+                    self.answerIsProblem = false
+                }
+            }
+            if t.role == "agent", t.final == true { self.showAnswer(t.text) }
         }
         s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
         // The companion shows the brain's resting Listening only while the
@@ -1085,12 +1095,11 @@ final class AppState: ObservableObject {
             self?.commandDone(c, out)
         }
         s.events.error = { [weak self] e in
-            if e.code == "live" { self?.showProblem(e.message) }
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
-            // The overlay shows the short line (ClientSession); when that
-            // line could not say it all, the card has the whole reason.
+            // Live returns the pill to Listening after a task, so even a
+            // short failure needs to remain readable on the card.
             let n = CompanionNotice.error(code: e.code, message: e.message)
-            if n.full != n.short { self?.showProblem(n.full) }
+            if self?.live == true || e.code == "live" || n.full != n.short { self?.showProblem(n.full) }
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
         s.events.log = { NSLog("Freefall: %@", $0) }

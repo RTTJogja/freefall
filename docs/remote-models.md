@@ -15,6 +15,8 @@ Choose **NVIDIA VoiceChat** for a native NeMo-Speech.cpp server. Apply its own U
 
 Existing **OpenAI Realtime Compatible** profiles with the NemotronLabs-VoiceChat model ID check the same server’s `/v1/realtime/health` endpoint without credentials. If it identifies the native NVIDIA service, Freefall uses its audio and tool protocol with the original profile’s key. For a gateway that hides the health endpoint, choose **NVIDIA VoiceChat** explicitly if the server uses the native protocol.
 
+Try “Search for Zebra on Wikipedia” in Live. When you name Wikipedia, YouTube, Google, Bing or DuckDuckGo and give a simple search term, Freefall asks macOS to open one search link. This uses the default browser or the browser you selected for private capture. Your browser decides whether to open a tab or window. A completed step means the browser accepted the link. It does not verify that the page loaded. Requests with additional steps still go to the planner.
+
 ## If the servers only offer HTTP
 
 For a GPU machine running SSH, forward both loopback ports in a Terminal window on your Mac. Replace the username, host and ports with your own. Keep the tunnel open while using Freefall.

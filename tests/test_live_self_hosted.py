@@ -188,7 +188,7 @@ def test_talk_rejects_unapproved_servers_local_speech_and_silence(monkeypatch):
 
 @pytest.mark.parametrize(
     "command",
-    ["Please click Releases", "Okay, so can you open a new tab and search for Zebra on Wikipedia"],
+    ["Please click Releases", "Okay, so can you open a new tab and search for Zebra on Wikipedia and summarize it"],
 )
 def test_native_live_screen_and_action(monkeypatch, command):
     """A saved OpenAI URL points to native VoiceChat and a separate vision model."""
@@ -347,6 +347,54 @@ def test_conversation_is_not_a_command(text):
     assert not computer_request(text)
 
 
+@pytest.mark.parametrize(
+    "command,accepted",
+    [
+        ("Okay, so can you open a new tab and search for Zebra on Wikipedia", True),
+        ("Okay, um, can you open the new tab? With the searching of Zebra on Wikipedia,", True),
+        ("Search for Zebra on Wikipedia", False),
+    ],
+)
+def test_live_browser_search_is_one_acknowledged_open(monkeypatch, command, accepted):
+    from brain_host import as_brain_host
+
+    as_brain_host(monkeypatch, "macos")
+    monkeypatch.setenv("FREEFALL_VOICECHAT_BASE_URL", "http://127.0.0.1:8080/v1")
+
+    async def run():
+        s = talk_session()
+        s.local = False
+        s.platform = "macos"
+        s.mode = "background"
+        s.modes.add(s.mode)
+        s.state["frontmost_app"] = "Helium"
+        s.ring.push(Frame(b"x", 128, 96, t=s.clock.now(), seq=1))
+        s.request = AsyncMock(return_value={"ok": accepted, "error": "open_failed"})
+        s.plan = AsyncMock()
+        agent = s.live_agent(make_backend("voicechat:nemotron", s.cfg), True)
+        try:
+            await agent._on_event(LiveEvent("activity", active=True))
+            await agent._on_event(LiveEvent("transcript_in", text=command, final=True))
+            await agent._on_event(LiveEvent("transcript_in", text=command, final=True))
+            await agent._on_event(LiveEvent("transcript_out", text="I am listening."))
+            await agent._on_event(LiveEvent("turn_complete"))
+            await agent.direct_turn
+            await s.job
+            s.plan.assert_not_awaited()
+            s.request.assert_awaited_once()
+            assert s.request.await_args.args[1] == "computer.commands"
+            [action] = s.request.await_args.kwargs["cmds"]
+            assert action["mode"] == "background"
+            assert action["line"] == 'open "https://en.wikipedia.org/wiki/Special:Search?search=Zebra"'
+            assert not s.user_tasks and "I am listening" not in str(s.emit.await_args_list)
+            assert bool(s.stopped) == (not accepted)
+            assert any(c.args[0] == "error" for c in s.emit.await_args_list) == (not accepted)
+        finally:
+            await s.close()
+
+    asyncio.run(asyncio.wait_for(run(), timeout=5))
+
+
 def test_voicechat_silence_does_not_refresh_transcripts(monkeypatch):
     monkeypatch.setenv("FREEFALL_VOICECHAT_BASE_URL", "http://127.0.0.1:8080/v1")
 
@@ -364,7 +412,14 @@ def test_voicechat_silence_does_not_refresh_transcripts(monkeypatch):
         s.emit.reset_mock()
         await agent._on_event(LiveEvent("transcript_in", final=True))
         await agent._on_event(LiveEvent("transcript_out", text=""))
+        for delta in ("I", " am", " listening.", " I’m", " listening."):
+            await agent._on_event(LiveEvent("transcript_out", text=delta))
+        await agent._on_event(LiveEvent("turn_complete"))
         s.emit.assert_not_awaited()
+        for delta in ("I am", " listening to the radio."):
+            await agent._on_event(LiveEvent("transcript_out", text=delta))
+        await agent._on_event(LiveEvent("turn_complete"))
+        s.emit.assert_awaited_with("live.transcript", role="agent", text="I am listening to the radio.", final=True)
         await s.close()
 
     asyncio.run(run())

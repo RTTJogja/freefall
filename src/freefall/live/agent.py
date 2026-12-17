@@ -30,6 +30,7 @@ from .. import draw
 from ..audio.utterance import clean_transcript, is_stop
 from ..commands import POINTER, VERB_ALIASES, Command, Rejected, parse_line
 from ..decide.base import Question
+from ..instant import spoken_request
 from ..types import Frame, ToolSpec
 from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
 from .resolve import Found, Resolver
@@ -91,21 +92,25 @@ def screen_question(text: str) -> bool:
 
 def computer_request(text: str) -> bool:
     """Match the start of a spoken instruction, keeping the full request for the planner."""
-    words = " ".join(re.findall(r"\w+", text.casefold()))
+    words = " ".join(re.findall(r"\w+", spoken_request(text).casefold()))
     # Skip only known lead-ins. Searching anywhere for a verb would turn
     # "how do I open ..." and "please don't click ..." into actions.
     return bool(
         re.match(
-            r"^(?:(?:hey|ok|okay|so|well|um|uh|free ?fall|please|just|go ahead and|"
-            r"(?:can|could|would|will) you|i (?:want|need|would like|d like) you to|"
-            r"oke|jadi|tolong|bisa|coba) )*"
-            r"(?:open|click|double click|right click|go to|navigate|scroll|press|type|select|find|search|"
+            r"^(?:open|click|double click|right click|go to|navigate|scroll|press|type|select|find|search|"
             r"switch|close|copy|paste|move|show me|highlight|point to|draw|write|save|launch|refresh|"
             r"new tab|next tab|previous tab|go back|go forward|reload|look up|"
             r"buka|bukakan|klik|ketik|cari|pilih|tutup|gulir|tekan|pindah|salin|tempel)\b",
             words,
         )
     )
+
+
+def _listening_only(text: str, *, partial: bool) -> bool:
+    """Hold back VoiceChat's idle acknowledgement even when split across deltas."""
+    words = text.strip().casefold().replace("’", "'")
+    rest = re.sub(r"^(?:i(?: am|'m) listening[.!?,\s]*)+", "", words)
+    return not rest or (partial and ("i am listening".startswith(rest) or "i'm listening".startswith(rest)))
 
 
 LIVE_PROMPT = live_prompt()
@@ -725,6 +730,8 @@ class LiveAgent:
             if self.heard_stop or self.direct_turn is not None or not ev.text:
                 return
             self.agent_text += ev.text
+            if self.native_voice and _listening_only(self.agent_text, partial=True):
+                return
             await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)
         elif ev.kind == "audio_out":
             if self.speak and not self.heard_stop and self.direct_turn is None:
@@ -754,7 +761,7 @@ class LiveAgent:
             self.metrics.interrupts += 1
             await s.emit("live.activity", who="agent", active=False, interrupted=True)
         elif ev.kind == "turn_complete":
-            if self.agent_text.strip():
+            if self.agent_text.strip() and not (self.native_voice and _listening_only(self.agent_text, partial=False)):
                 self.trace.append({"t": round(s.clock.now(), 3), "agent": self.agent_text[-200:]})
                 await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=True)
             self.agent_text = ""

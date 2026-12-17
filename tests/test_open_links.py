@@ -116,6 +116,39 @@ def test_tld_list_is_the_iana_root_zone():
     assert len(TLDS) > 1000
 
 
+@pytest.mark.parametrize(
+    "request_text,url",
+    [
+        ("Look up Ada Lovelace on Wikipedia.", "https://en.wikipedia.org/wiki/Special:Search?search=Ada%20Lovelace"),
+        ("Buka tab baru dan cari kuda di Wikipedia", "https://en.wikipedia.org/wiki/Special:Search?search=kuda"),
+        ("Search YouTube for C++ in a new tab", "https://www.youtube.com/results?search_query=C%2B%2B"),
+        ("Find R&D on Google", "https://www.google.com/search?q=R%26D"),
+        ("Search for café on DuckDuckGo", "https://duckduckgo.com/?q=caf%C3%A9"),
+        ("Search Bing for ice cream", "https://www.bing.com/search?q=ice%20cream"),
+    ],
+)
+def test_explicit_site_search_is_a_single_encoded_link(request_text, url):
+    assert instant.plan(instant.match(request_text), 640, 400) == ["open " + quote(url)]
+
+
+@pytest.mark.parametrize(
+    "request_text",
+    [
+        "Can you not search for zebra on Wikipedia?",
+        "How do I search for zebra on Wikipedia?",
+        "Search for zebra",
+        "Search for zebra on WikiFake",
+        "Search for it on Google",
+        "Search for Zebra on Wikipedia and click the first link",
+        "Search Wikipedia for cats and then send the result",
+        "Search for zebra on Wikipedia.example.org",
+        "Search Google for x&redirect=https://example.org",
+    ],
+)
+def test_ambiguous_or_multi_step_requests_stay_with_planner(request_text):
+    assert instant.match(request_text) is None
+
+
 def test_url_is_not_compared_to_the_frontmost_app_name():
     brain, _, backend, _ = make('open "https://example.org"\ndone "opened"\n', dry_run=False, verify_done=False)
     brain.frontmost_app = lambda: "Safari"

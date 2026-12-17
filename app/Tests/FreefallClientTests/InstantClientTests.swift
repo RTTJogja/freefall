@@ -49,7 +49,10 @@ import Testing
         let e = executor(.background, opens: opens)
         e.defaultHandler = { _ in URL(fileURLWithPath: "/Applications/Browser.app") }
         e.runningPID = { $0 == "/Applications/Browser.app" ? 4242 : nil }
-        #expect(e.execute(.open(target: "https://example.com"), mapping: nil).ok)
+        let address = "https://en.wikipedia.org/wiki/Special:Search?search=Zebra"
+        #expect(e.execute(.open(target: address), mapping: nil).ok)
+        #expect(opens.calls.count == 1 && e.postedCount == 0)
+        #expect(opens.calls.first?.0 == .link(url: URL(string: address)!, browser: nil))
         #expect(e.lastPID == 4242 && opens.calls.first?.1 == false)
     }
 

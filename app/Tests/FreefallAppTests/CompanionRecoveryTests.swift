@@ -92,6 +92,19 @@ struct CompanionRecoveryTests {
         #expect(starts() == 0 && state.reconnectAttempt == 0 && state.status == .connected)
     }
 
+    @Test func liveRequestClearsOldAnswerAndKeepsShortFailuresVisible() {
+        let (state, _, _) = app()
+        let s = session(state)
+        state.live = true
+        defer { state.live = false }
+        state.showAnswer("I am listening.")
+        s.events.liveTranscript(LiveTranscript(role: "user", text: "Search Wikipedia", final: true))
+        #expect(state.answer == nil)
+        #expect(state.liveHeard == "Search Wikipedia")
+        s.events.error(ErrorEvent(code: "stopped", message: "Task stopped"))
+        #expect(state.answer == "Task stopped" && state.answerIsProblem)
+    }
+
     @Test func aLongErrorFitsTheCompanionAndTheCardHasItAll() throws {
         let (state, _, _) = app()
         let s = session(state)
