@@ -36,7 +36,11 @@ import Testing
         let before = done.value.count
         s.queue += lines.enumerated().map { WireCommand(cmdID: "c\(before + $0.offset)", line: $0.element, mode: mode) }
         s.pump()
-        await waitUntil { done.value.count == before + lines.count }
+        // Other suites share the main actor. Allow a long batch to finish
+        // even when the runner is busy creating windows for those suites.
+        let expected = before + lines.count
+        await waitUntil({ done.value.count == expected }, timeout: max(3, Double(lines.count) * 0.5))
+        #expect(done.value.count == expected)
     }
 
     @Test func drawLinesAreShownAndAcknowledged() async throws {
