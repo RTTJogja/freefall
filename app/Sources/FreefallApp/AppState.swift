@@ -223,8 +223,8 @@ final class AppState: ObservableObject {
     /// Live was asked for, but its company is not accepted yet: the
     /// disclosure names it, and accepting turns Live on.
     @Published var wantsLive = false
-    /// Who receives data right now (with the Live model while Live is on or asked for).
-    var shownRecipients: [String] { recipients(includeLive: live || wantsLive) }
+    /// A Realtime turn also sends audio and a snapshot when Live is off.
+    var shownRecipients: [String] { recipients(includeLive: live || wantsLive || realtimeTalk != nil) }
     /// Accepted, and the acceptance covers everyone who would receive data now.
     /// No frame is sent before this (connect() waits for it).
     var disclosureAccepted: Bool { consent.covers(shownRecipients) }
@@ -554,6 +554,16 @@ final class AppState: ObservableObject {
     /// The voice is set to stay on this Mac: the Whisper server or a speech
     /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
     var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
+    @Published var brainReportsSTT: String?
+
+    /// Preserve a configured transcriber, including on-device speech. When
+    /// transcription is off, use our own brain's selected Realtime server.
+    var realtimeTalk: String? {
+        guard !firstLook, !voiceKeptLocal, !voiceStaysLocal,
+              brainReportsSTT == "off", liveProvider.hasPrefix("realtime-compatible:") else { return nil }
+        return liveProvider
+    }
+
     var brainArguments: [String] {
         var args = BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
         if !firstLook && provider == ModelServer.provider { args.append("--only-named-hosted") }
@@ -782,6 +792,7 @@ final class AppState: ObservableObject {
         connectionAttempt = attempt
         session?.close()
         session = nil
+        brainReportsSTT = nil
         brainReportsVoiceLocal = nil  // the next brain says for itself
         brainReportsSpecs = []
         brainReportsDecider = nil
@@ -994,6 +1005,7 @@ final class AppState: ObservableObject {
             self.status = .connected
             self.brainSession = created.session
             self.brainReportsVoiceLocal = created.voice_local
+            self.brainReportsSTT = created.stt
             self.brainReportsDecider = created.decider
             // An older brain reports its planner and checker but not `stt`:
             // its speech-to-text is named as unknown unless the voice stays here.
@@ -1051,6 +1063,9 @@ final class AppState: ObservableObject {
         s.events.say = { [weak self] text in
             self?.demoSaid = text
             self?.showAnswer(text)
+        }
+        s.events.liveTranscript = { [weak self] t in
+            if t.role == "agent", t.final == true { self?.showAnswer(t.text) }
         }
         s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
         // The companion shows the brain's resting Listening only while the
@@ -1417,7 +1432,7 @@ final class AppState: ObservableObject {
         mic.stop()
         endAudioCapture()
         listening = false
-        session?.endAudio()
+        session?.endAudio(realtime: disclosureAccepted ? realtimeTalk : nil)
         overlay.model.set(state: .thinking)
     }
 

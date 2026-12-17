@@ -34,14 +34,18 @@ from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
 from .resolve import Found, Resolver
 
 
-def live_prompt(*, audio_only: bool = False) -> str:
+def live_prompt(*, audio_only: bool = False, single_turn: bool = False) -> str:
     context = (
         "You hear the user but cannot see the screen. Use find and act with named targets. Never claim to see the screen."
         if audio_only
         else "You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen)."
     )
+    if single_turn:
+        context = "You hear one recording and may see one screen snapshot. Use find or check to verify changes."
     delegation = (
-        "poll status for results" if audio_only else "it works while you keep talking; you get a note when it ends"
+        "poll status for results"
+        if audio_only or single_turn
+        else "it works while you keep talking; you get a note when it ends"
     )
     return f"""You are Freefall, a voice and screen assistant on the user's {"Windows PC" if sys.platform == "win32" else "Mac"}. {context}
 
@@ -279,6 +283,7 @@ class LiveAgent:
     ):
         self.s = session
         self.backend = backend
+        self.single_turn = False
         self.audio_only = getattr(backend, "audio_only", False) is True
         self.resolver = resolver
         self.decider = decider
@@ -336,6 +341,42 @@ class LiveAgent:
             asyncio.create_task(self._frames()),
             asyncio.create_task(self._audio()),
         ]
+
+    async def push_to_talk(self, pcm: bytes, frame: Frame | None) -> None:
+        """Run one manual turn without opening the continuous mic or frame pumps."""
+        from .compatible import RealtimeTurn
+
+        backend = self.backend
+        if not isinstance(backend, RealtimeTurn):
+            raise ValueError("manual turns require a compatible Realtime server")
+        self.single_turn = True
+        await backend.connect(live_prompt(single_turn=True), TOOLS)
+        if self.s.guard_tripped():
+            return
+        if frame is not None and not self.frame_held(frame):
+            await backend.send_frame(frame)
+        await backend.submit(pcm)
+        calls = []
+        async for ev in backend.events():
+            if ev.kind in ("error", "closed", "interrupted"):
+                raise RuntimeError(ev.text or ev.kind)
+            if ev.kind == "tool_call":
+                calls.append(ev)
+                continue
+            await self._on_event(ev)
+            if ev.kind != "turn_complete":
+                continue
+            if not calls:
+                return
+            # Only execute calls from a completed response. Run them serially
+            # under the recording's cancellation scope, once per call ID.
+            for call in calls:
+                if not call.call_id or call.call_id in self._answered:
+                    raise ValueError("invalid or repeated tool call")
+                await self._tool(call)
+            calls.clear()
+            await backend.respond()
+        raise RuntimeError("Realtime disconnected")
 
     async def close(self) -> None:
         self.closed = True
@@ -592,7 +633,8 @@ class LiveAgent:
             barged = ev.call_id in self._barged
             self._barged.discard(ev.call_id)
             result = {"ok": False, "error": BARGED_IN if barged else "stopped by the user"}
-            await self._reply(ev, result)
+            if not self.single_turn:
+                await self._reply(ev, result)
             raise
         except TypeError as exc:
             result = {"ok": False, "error": f"bad arguments: {exc}"[:200]}
@@ -616,6 +658,8 @@ class LiveAgent:
         try:
             await self.backend.send_tool_result(ev.call_id, ev.name, result)
         except Exception as exc:
+            if self.single_turn:
+                raise
             self.metrics.errors.append(f"tool reply: {exc}"[:200])
 
     def _ref(self, found: Found) -> str:
@@ -791,7 +835,7 @@ class LiveAgent:
                 t = await s.start(text, user=False)
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
-            if self.audio_only:
+            if self.audio_only or self.single_turn:
                 return {"ok": True, "task_id": t["task_id"], "state": t["state"], "note": "poll task status"}
             watcher = asyncio.create_task(self._watch_delegate(t["task_id"]))
             self.tasks.add(watcher)

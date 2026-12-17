@@ -780,6 +780,21 @@ class Session:
                 # Where a spoken "click" lands: the pointer when the talk keys
                 # were released (instant commands).
                 self.request_pointer = _point(d.get("pointer"))
+                if "realtime" in d:
+                    pcm = bytes(self.audio)
+                    self.drop_audio()
+                    if (
+                        not self.owner
+                        or self.cfg.stt != "off"
+                        or d["realtime"] != self.cfg.live_provider
+                        or split_spec(self.cfg.live_provider)[0] != "realtime-compatible"
+                    ):
+                        await self.audio_error("Check your Realtime voice settings.", "Realtime turn refused")
+                        return
+                    self.transcription = asyncio.create_task(
+                        self.realtime_talk(pcm, self.ring.newest(), d.get("speak") is True)
+                    )
+                    return
                 early, self.early = self.early, None
                 self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early))
                 self.audio.clear()
@@ -1418,8 +1433,48 @@ class Session:
             return False
         return self.owner or getattr(self.cfg, "drive_allowed", False) is True
 
+    def live_agent(self, backend, speak):
+        from ..live import LiveAgent, ProviderGrounder, Resolver
+
+        cfg = self.cfg
+        grounder = None
+        if cfg.grounder:
+            try:
+                grounder = ProviderGrounder(cfg.grounder, cfg)
+            except Exception:
+                grounder = None
+        ax = self.ax_query if "ax.query" in self.capabilities else None
+        decider = get_decider(cfg.decider, cfg)
+        elements = self.elements if self.target_app and not self.local else None
+        resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
+        return LiveAgent(self, backend, resolver, decider, speak=speak)
+
+    async def realtime_talk(self, pcm, frame, speak):
+        from ..live import make_backend
+
+        if not heard_speech(pcm, 24000):
+            await self.emit("error", code="audio", message="No speech heard")
+            return
+        if self.guard_tripped():
+            return
+        if not self.turn_busy():
+            await self.label("Thinking")
+        try:
+            backend = make_backend(self.cfg.live_provider, self.cfg, speak=speak, push_to_talk=True)
+            agent = self.live_agent(backend, speak)
+            try:
+                async with asyncio.timeout(90):
+                    await agent.push_to_talk(pcm, frame)
+            finally:
+                await agent.close()
+        except Exception as exc:
+            await self.audio_error("Check your Realtime server and model.", f"{type(exc).__name__}: {exc}"[:300])
+        finally:
+            if not self.turn_busy() and self.status == "Thinking":
+                await self.label("Listening")
+
     async def live_start(self, provider=None, speak=False):
-        from ..live import LiveAgent, ProviderGrounder, Resolver, fallbacks, make_backend
+        from ..live import fallbacks, make_backend
 
         if self.live is not None or self.guard_tripped():
             return
@@ -1470,17 +1525,7 @@ class Session:
                 if vendor in {"openai-realtime", "openai", "realtime", "realtime-compatible"}:
                     options["speak"] = speak
                 backend = make_backend(candidate, cfg, silence_ms=cfg.live_silence_ms, **options)
-                grounder = None
-                if cfg.grounder:
-                    try:
-                        grounder = ProviderGrounder(cfg.grounder, cfg)
-                    except Exception:
-                        grounder = None
-                ax = self.ax_query if "ax.query" in self.capabilities else None
-                decider = get_decider(cfg.decider, cfg)
-                elements = self.elements if self.target_app and not self.local else None
-                resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
-                agent = LiveAgent(self, backend, resolver, decider, speak=speak)
+                agent = self.live_agent(backend, speak)
                 await agent.start()
                 break
             except Exception as exc:

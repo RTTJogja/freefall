@@ -212,6 +212,17 @@ public enum SpeechModelState: Equatable, Sendable {
     }
 }
 
+public struct InputAudioEnd: Codable, Equatable, Sendable {
+    public var pointer: ClientState.Point?
+    public var realtime: String?
+    public var speak: Bool?
+    public init(pointer: ClientState.Point? = nil, realtime: String? = nil, speak: Bool? = nil) {
+        self.pointer = pointer
+        self.realtime = realtime
+        self.speak = speak
+    }
+}
+
 public struct LiveStart: Codable, Equatable, Sendable {
     public var provider: String?
     /// Play the live model's voice. Spoken replies are opt-in: the brain sends

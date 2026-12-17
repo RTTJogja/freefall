@@ -18,6 +18,33 @@ struct ModelServerTests {
         }
     }
 
+    @Test func realtimeTalkRequiresConsentAndPreservesTranscription() {
+        let s = onboardingState()
+        s.provider = ModelServer.provider
+        s.liveProvider = "realtime-compatible:voice/one"
+        s.serverURLs = ["openai-compatible": "https://screen.lan/v1", "realtime-compatible": "https://mic.lan/v1"]
+        s.consent = Disclosure.Consent(accepted: Set(s.shownRecipients))
+        #expect(s.realtimeTalk == nil)
+        s.brainReportsSTT = "off"
+        #expect(s.realtimeTalk == s.liveProvider)
+        #expect(s.shownRecipients.contains("the Realtime server at mic.lan"))
+        #expect(!s.disclosureAccepted)
+        s.acceptDisclosure()
+        #expect(s.disclosureAccepted)
+        #expect(!s.live && !s.listening)
+        s.voiceLocal = true
+        #expect(s.realtimeTalk == nil)
+        s.voiceLocal = false
+        s.brainReportsVoiceLocal = true
+        #expect(s.realtimeTalk == nil)
+        s.brainReportsVoiceLocal = false
+        s.brainReportsSTT = "openai-compatible:whisper"
+        #expect(s.realtimeTalk == nil)
+        s.brainReportsSTT = "off"
+        s.liveProvider = "voicechat:nemotron"
+        #expect(s.realtimeTalk == nil)
+    }
+
     @Test func separateHostsAndKeys() {
         let s = onboardingState()
         s.provider = ModelServer.provider

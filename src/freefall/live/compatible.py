@@ -46,6 +46,28 @@ class RealtimeChat(CompatibleRealtime):
         return super().url() + "?" + urlencode({"model": self.model})
 
 
+class RealtimeTurn(RealtimeChat):
+    """A single push-to-talk recording, with explicit turn boundaries."""
+
+    def session_update(self, system, tools):
+        update = super().session_update(system, tools)
+        update["session"]["audio"]["input"]["turn_detection"] = None
+        return update
+
+    async def submit(self, pcm):
+        for offset in range(0, len(pcm), 48000):
+            await self.send_audio(pcm[offset : offset + 48000], 24000)
+        await self._send({"type": "input_audio_buffer.commit"})
+        await self.respond()
+
+    async def send_tool_result(self, call_id, name, result):
+        # Ask for one follow-up after all the calls in this response.
+        await self._send_result(call_id, result)
+
+    async def respond(self):
+        await self._send({"type": "response.create"})
+
+
 class VoiceChat(CompatibleRealtime):
     """NeMo-Speech.cpp's Riva protocol accepts audio and tool results only."""
 
@@ -75,13 +97,15 @@ class VoiceChat(CompatibleRealtime):
         await self._send_result(call_id, result)
 
 
-def create(model, config, *, vendor, **kw):
+def create(model, config, *, vendor, push_to_talk=False, **kw):
     base = config.base_url(vendor)
     if not base or "?" in base or "#" in base:
         raise ProviderError(f"set a base URL without query or fragment for {vendor}")
     if not model:
         raise ProviderError(f"set a model for {vendor}")
     cls = VoiceChat if vendor == "voicechat" else RealtimeChat
+    if push_to_talk:
+        cls = RealtimeTurn
     backend = cls(model, api_key=config.api_key(vendor), base_url=base, transcribe=None, **kw)
     backend.name = f"{vendor}:{model}"
     return backend
