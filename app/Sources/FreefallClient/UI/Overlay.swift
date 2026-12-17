@@ -104,9 +104,16 @@ struct OverlayRootView: View {
                     let w: CGFloat = 264, h: CGFloat = 140
                     // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
                     let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
-                    SpeechBubble(bubble: b, time: pose.time, tailOnLeft: !flip)
-                        .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
-                        .position(x: x, y: center.y)
+                    // Grow downward from the first line so each wrap leaves
+                    // earlier lines in place. Keep the centered layout at the bottom edge.
+                    let pinned = b.isLive && center.y + 100 < size.height
+                    let inset: CGFloat = 18
+                    let edge: Alignment = flip ? .topTrailing : .topLeading
+                    SpeechBubble(bubble: b, time: b.displayTime(at: pose.time), tailOnLeft: !flip,
+                                 tailFromTop: pinned ? inset : nil)
+                        .equatable()
+                        .frame(width: w, height: h, alignment: pinned ? edge : (flip ? .trailing : .leading))
+                        .position(x: x, y: pinned ? center.y + h / 2 - inset : center.y)
                         .allowsHitTesting(false)
                 }
                 // Pill: centred on the body centre, its centre 22 pt + half height below it.

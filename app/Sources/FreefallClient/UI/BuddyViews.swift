@@ -271,11 +271,12 @@ struct PillTextButton: ButtonStyle {
 /// Rounded bubble with a tail toward the buddy.
 public struct BubbleShape: Shape {
     public var tailOnLeft: Bool
+    var tailFromTop: CGFloat? = nil
     public func path(in r: CGRect) -> Path {
         let tail: CGFloat = 8
         let rect = CGRect(x: tailOnLeft ? r.minX + tail : r.minX, y: r.minY, width: r.width - tail, height: r.height)
         var p = Path(roundedRect: rect, cornerRadius: min(Theme.Radius.bubble, rect.height / 2), style: .continuous)
-        let cy = r.midY
+        let cy = tailFromTop.map { r.minY + min($0, r.height / 2) } ?? r.midY
         if tailOnLeft {
             p.move(to: CGPoint(x: rect.minX + 1, y: cy - 5))
             p.addQuadCurve(to: CGPoint(x: r.minX, y: cy), control: CGPoint(x: rect.minX - 2, y: cy - 1))
@@ -289,13 +290,14 @@ public struct BubbleShape: Shape {
     }
 }
 
-public struct SpeechBubble: View {
+public struct SpeechBubble: View, Equatable {
     public let bubble: BuddyModel.Bubble
     public let time: Double
     public let tailOnLeft: Bool
+    var tailFromTop: CGFloat? = nil
 
     public var body: some View {
-        let shown = String(bubble.text.prefix(bubble.visible(at: time)))
+        let shown = bubble.isLive ? bubble.text : String(bubble.text.prefix(bubble.visible(at: time)))
         HStack(spacing: 1) {
             Text(shown)
                 .font(Theme.Typography.bubble)
@@ -310,7 +312,7 @@ public struct SpeechBubble: View {
         .padding(.vertical, 9)
         .padding(.leading, 12 + (tailOnLeft ? 8 : 0))
         .padding(.trailing, 12 + (tailOnLeft ? 0 : 8))
-        .floatingSurface(BubbleShape(tailOnLeft: tailOnLeft), material: .regularMaterial)
+        .floatingSurface(BubbleShape(tailOnLeft: tailOnLeft, tailFromTop: tailFromTop), material: .regularMaterial)
         .opacity(bubble.opacity(at: time))
         .offset(y: -4 * (1 - bubble.opacity(at: time)))
         .accessibilityHidden(true)

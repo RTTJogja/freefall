@@ -27,21 +27,28 @@ public final class BuddyModel: ObservableObject {
 
     public struct Bubble: Equatable {
         public enum Style: Equatable { case transcript, say, liveUser, liveReply }
-        public var text: String
-        public var style: Style
-        public var start: Double
+        public let text: String
+        public let style: Style
+        public let start: Double
+        private let fadeStart: Double
+        var isLive: Bool { style == .liveUser || style == .liveReply }
+
+        init(text: String, style: Style, start: Double) {
+            self.text = text
+            self.style = style
+            self.start = start
+            let typed = style == .say ? min(0.9, 0.022 * Double(text.count)) : 0
+            let words = Double(text.split(separator: " ").count)
+            fadeStart = style == .transcript ? .infinity : start + typed + 3 + 0.04 * words
+        }
         /// Characters visible at `time` (type-on 22 ms per char, capped 0.9 s).
         public func visible(at time: Double) -> Int {
             guard style == .say else { return text.count }
             let per = min(0.022, 0.9 / Double(max(1, text.count)))
             return min(text.count, max(0, Int((time - start) / per)))
         }
-        private var fadeStart: Double {
-            guard style != .transcript else { return .infinity }
-            let typed = style == .say ? min(0.9, 0.022 * Double(text.count)) : 0
-            let words = Double(text.split(separator: " ").count)
-            return start + typed + 3 + 0.04 * words
-        }
+        // Keep the view's inputs stable between text changes and the fade.
+        func displayTime(at time: Double) -> Double { isLive && time < fadeStart ? start : time }
         public func expired(at time: Double) -> Bool { time > fadeStart + Theme.Duration.slow }
         public func opacity(at time: Double) -> Double {
             let fade = fadeStart
@@ -91,7 +98,10 @@ public final class BuddyModel: ObservableObject {
     @Published public var state: BuddyState = .idle
     @Published public var labelText: String = ""
     @Published public private(set) var pose = Pose()
-    @Published public var bubble: Bubble?
+    private var pendingLive: (text: String, style: Bubble.Style)?
+    @Published public var bubble: Bubble? {
+        didSet { pendingLive = nil }
+    }
     @Published public var confirm: Confirm?
     @Published public var micLevel: Double = 0
     @Published public var ink: [Ink] = []
@@ -158,11 +168,17 @@ public final class BuddyModel: ObservableObject {
 
     /// Live sends cumulative text. Show it directly, without restarting the
     /// type-on animation or leaving a dictation cursor behind after a command.
-    public func liveTranscript(_ text: String, user: Bool) {
+    public func liveTranscript(_ text: String, user: Bool, final: Bool) {
         let style: Bubble.Style = user ? .liveUser : .liveReply
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              bubble?.style != style || bubble?.text != text else { return }
-        bubble = Bubble(text: text, style: style, start: Self.now)
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        pendingLive = nil
+        guard bubble?.style != style || bubble?.text != text else { return }
+        if final || bubble?.style != style {
+            bubble = Bubble(text: text, style: style, start: Self.now)
+        } else {
+            // Deltas are cumulative. Only the latest one needs layout on the next frame.
+            pendingLive = (text, style)
+        }
     }
 
     /// Who answered the confirmation pill; logged with every approval.
@@ -401,7 +417,9 @@ public final class BuddyModel: ObservableObject {
             p.shake = 0
         }
         if let r = stateReset, t > r { stateReset = nil; set(state: .idle, text: "") }
-        if let b = bubble, b.expired(at: t) { bubble = nil }
+        if let update = pendingLive {
+            bubble = Bubble(text: update.text, style: update.style, start: t)
+        } else if let b = bubble, b.expired(at: t) { bubble = nil }
         if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // time-out means no
         if ink.contains(where: { $0.until < t }) { ink.removeAll { $0.until < t } }
         if let h = holdUntil, t >= h { holdUntil = nil; velocity = .zero }
