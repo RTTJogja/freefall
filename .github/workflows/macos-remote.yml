@@ -39,8 +39,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Test remote model settings
-        run: swift test --package-path app --filter ModelServerTests
+      - name: Test remote model settings and Live overlay
+        run: swift test --package-path app --filter 'ModelServerTests|liveListeningIsSteady|liveBubblesShowStreaming|bubbleTypesOnThenFades'
       - name: Build, mount and run bundled brain self-test
         run: scripts/build_dmg.sh --check
       - name: Prepare downloads
@@ -76,4 +76,4 @@ jobs:
           sha256sum -c SHA256SUMS
           gh release create "$TAG" Freefall-macOS.dmg SHA256SUMS --verify-tag --prerelease \
             --title "Freefall for Apple silicon · Remote models" \
-            --notes "macOS 14+ on Apple silicon. Ad-hoc signed and unnotarized. Drag Freefall into Applications. In Settings → Models choose OpenAI Compatible and apply your GPU server URL and model ID. Fixes Live with native NVIDIA VoiceChat, including detection for compatible profiles, screen questions via the separate vision server and push to talk when transcription is off. Models run separately. See the [setup guide](https://github.com/$GH_REPO/blob/$TAG/docs/remote-models.md)."
+            --notes "macOS 14+ on Apple silicon. Ad-hoc signed and unnotarized. Drag Freefall into Applications. Live now recognizes requests starting with phrases like “Okay, so can you…” and sends the full task to the planner. The listening indicator stays steady in silence and streamed text appears without blinking. Existing remote model settings still work. See the [setup guide](https://github.com/$GH_REPO/blob/$TAG/docs/remote-models.md)."

@@ -90,13 +90,18 @@ def screen_question(text: str) -> bool:
 
 
 def computer_request(text: str) -> bool:
-    """Only direct commands, never a task inferred from assistant speech."""
+    """Match the start of a spoken instruction, keeping the full request for the planner."""
     words = " ".join(re.findall(r"\w+", text.casefold()))
+    # Skip only known lead-ins. Searching anywhere for a verb would turn
+    # "how do I open ..." and "please don't click ..." into actions.
     return bool(
         re.match(
-            r"^(?:(?:hey |okay )?freefall |(?:can|could|would) you |please |tolong |bisa |coba )*"
+            r"^(?:(?:hey|ok|okay|so|well|um|uh|free ?fall|please|just|go ahead and|"
+            r"(?:can|could|would|will) you|i (?:want|need|would like|d like) you to|"
+            r"oke|jadi|tolong|bisa|coba) )*"
             r"(?:open|click|double click|right click|go to|navigate|scroll|press|type|select|find|search|"
             r"switch|close|copy|paste|move|show me|highlight|point to|draw|write|save|launch|refresh|"
+            r"new tab|next tab|previous tab|go back|go forward|reload|look up|"
             r"buka|bukakan|klik|ketik|cari|pilih|tutup|gulir|tekan|pindah|salin|tempel)\b",
             words,
         )
@@ -679,12 +684,19 @@ class LiveAgent:
                     self._cancelled_calls.add(cid_str)
                     task.cancel()
         elif ev.kind == "transcript_in":
-            self.user_text = self.user_text + ev.text if not ev.final else (ev.text or self.user_text)
-            text = clean_transcript(self.user_text) if ev.final else ""
-            if self.native_voice and text:
-                self.waiting_for_speech = False
-            self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
-            await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
+            transcript = (ev.text or self.user_text) if ev.final else self.user_text + ev.text
+            self.user_text = "" if ev.final else transcript
+            text = clean_transcript(transcript) if ev.final else ""
+            if self.native_voice:
+                # Silent frames must not replace "Heard" or unlock a reply.
+                if ev.final:
+                    if not text:
+                        return
+                    self.waiting_for_speech = False
+                elif not ev.text.strip():
+                    return
+            self.trace.append({"t": round(s.clock.now(), 3), "user": transcript[-200:]})
+            await s.emit("live.transcript", role="user", text=transcript[-400:], final=ev.final)
             if ev.final and self.duplex and is_stop(text):
                 await self._spoken_stop()
             elif (
@@ -710,7 +722,7 @@ class LiveAgent:
                     await self._on_event(self.early_reply.popleft())
                 self.early_reply.clear()
         elif ev.kind == "transcript_out":
-            if self.heard_stop or self.direct_turn is not None:
+            if self.heard_stop or self.direct_turn is not None or not ev.text:
                 return
             self.agent_text += ev.text
             await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)

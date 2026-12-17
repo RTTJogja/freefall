@@ -949,6 +949,45 @@ import Testing
         #expect(answers.count == 2 && answers[1].0 == "c2" && answers[1].1 == true)
     }
 
+    @Test func liveListeningIsSteadyInSilenceAndReactsToSpeech() {
+        let m = BuddyModel()
+        m.set(state: .listening)
+        let t = BuddyModel.now
+        m.setMicLevel(AudioLevel.level([200, -200]))
+        m.advance(pointer: .zero, now: t + 3)
+        #expect(m.micLevel == 0)
+        #expect(m.pose.breath == 0)
+        m.setMicLevel(AudioLevel.level([2400, -2400]))
+        m.advance(pointer: .zero, now: t + 3.05)
+        #expect(m.micLevel > 0)
+        m.setMicLevel(0)
+        for frame in 1...120 {
+            m.advance(pointer: .zero, now: t + 3.05 + Double(frame) / 60)
+        }
+        #expect(m.micLevel == 0)
+        #expect(m.pose.breath == 0)
+        #expect(m.state == .listening)
+    }
+
+    @Test func liveBubblesShowStreamingTextWithoutRestartingOrBlinking() throws {
+        let m = BuddyModel()
+        m.liveTranscript("Open a tab", user: true)
+        let heard = try #require(m.bubble)
+        #expect(heard.style == .liveUser)
+        #expect(heard.visible(at: heard.start) == heard.text.count)
+        #expect(heard.expired(at: heard.start + 6))
+        m.liveTranscript("   ", user: true)
+        #expect(m.bubble == heard)
+        m.liveTranscript("A", user: false)
+        m.liveTranscript("A zebra", user: false)
+        let reply = try #require(m.bubble)
+        #expect(reply.visible(at: reply.start) == reply.text.count)
+        m.liveTranscript("A zebra", user: false)
+        #expect(m.bubble == reply)
+        m.advance(pointer: .zero, now: reply.start + 6)
+        #expect(m.bubble == nil)
+    }
+
     @Test func bubbleTypesOnThenFades() {
         let b = BuddyModel.Bubble(text: "Found Jev. One result.", style: .say, start: 10)
         #expect(b.visible(at: 0) == 0)

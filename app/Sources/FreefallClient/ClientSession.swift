@@ -967,7 +967,8 @@ public final class ClientSession {
             }
         case EventType.liveTranscript:
             if let t = try? env.payload(LiveTranscript.self) {
-                if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
+                guard !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                overlay?.model.liveTranscript(t.text, user: t.role == "user")
                 if t.role == "agent", t.local_voice == true, t.final == true, speakLive, !stopped {
                     flushLiveAudio()
                     if screenVoice == nil { screenVoice = SystemSpeech() }

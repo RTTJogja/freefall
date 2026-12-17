@@ -1072,7 +1072,7 @@ final class AppState: ObservableObject {
             self?.showAnswer(text)
         }
         s.events.liveTranscript = { [weak self] t in
-            if t.role == "user", self?.live == true { self?.liveHeard = t.text }
+            if t.role == "user", self?.live == true, self?.liveHeard != t.text { self?.liveHeard = t.text }
             if t.role == "agent", t.final == true { self?.showAnswer(t.text) }
         }
         s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }

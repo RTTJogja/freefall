@@ -26,7 +26,7 @@ public final class BuddyModel: ObservableObject {
     }
 
     public struct Bubble: Equatable {
-        public enum Style: Equatable { case transcript, say }
+        public enum Style: Equatable { case transcript, say, liveUser, liveReply }
         public var text: String
         public var style: Style
         public var start: Double
@@ -36,18 +36,16 @@ public final class BuddyModel: ObservableObject {
             let per = min(0.022, 0.9 / Double(max(1, text.count)))
             return min(text.count, max(0, Int((time - start) / per)))
         }
-        public func expired(at time: Double) -> Bool {
-            guard style == .say else { return false }
-            let typed = min(0.9, 0.022 * Double(text.count))
+        private var fadeStart: Double {
+            guard style != .transcript else { return .infinity }
+            let typed = style == .say ? min(0.9, 0.022 * Double(text.count)) : 0
             let words = Double(text.split(separator: " ").count)
-            return time > start + typed + 3 + 0.04 * words + Theme.Duration.slow
+            return start + typed + 3 + 0.04 * words
         }
+        public func expired(at time: Double) -> Bool { time > fadeStart + Theme.Duration.slow }
         public func opacity(at time: Double) -> Double {
-            guard style == .say else { return 1 }
-            let typed = min(0.9, 0.022 * Double(text.count))
-            let words = Double(text.split(separator: " ").count)
-            let fadeStart = start + typed + 3 + 0.04 * words
-            return time < fadeStart ? 1 : max(0, 1 - (time - fadeStart) / Theme.Duration.slow)
+            let fade = fadeStart
+            return time < fade ? 1 : max(0, 1 - (time - fade) / Theme.Duration.slow)
         }
     }
 
@@ -158,6 +156,15 @@ public final class BuddyModel: ObservableObject {
     public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
     public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }
 
+    /// Live sends cumulative text. Show it directly, without restarting the
+    /// type-on animation or leaving a dictation cursor behind after a command.
+    public func liveTranscript(_ text: String, user: Bool) {
+        let style: Bubble.Style = user ? .liveUser : .liveReply
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              bubble?.style != style || bubble?.text != text else { return }
+        bubble = Bubble(text: text, style: style, start: Self.now)
+    }
+
     /// Who answered the confirmation pill; logged with every approval.
     public enum ConfirmSource: String, Sendable {
         case click, key
@@ -220,7 +227,12 @@ public final class BuddyModel: ObservableObject {
         confirm = c
     }
 
-    public func setMicLevel(_ level: Double) { rawLevel = min(1, max(0, level)) }
+    public func setMicLevel(_ level: Double) {
+        // Display only. Open at -40 dBFS, close below -44 to avoid flutter
+        // around the noise floor. The microphone still sends every sample.
+        let threshold = rawLevel == 0 ? 0.20 : 0.12
+        rawLevel = level >= threshold ? min(1, level) : 0
+    }
 
     public func draw(_ i: Ink) {
         ink.append(i)
@@ -333,7 +345,11 @@ public final class BuddyModel: ObservableObject {
         // mic level: 40 ms attack, 180 ms release
         let tau = rawLevel > micLevel ? 0.04 : 0.18
         let lv = micLevel + (rawLevel - micLevel) * (1 - exp(-dt / tau))
-        if abs(lv - micLevel) > 0.002 { micLevel = lv }
+        if rawLevel == 0 && micLevel > 0 {
+            micLevel = lv < 0.01 ? 0 : lv
+        } else if abs(lv - micLevel) > 0.002 {
+            micLevel = lv
+        }
 
         if let tr = tracePath, t >= tr.start, flight.map({ $0.finished(at: t) }) ?? true {
             flight = nil  // landed on the pen's start
@@ -373,7 +389,7 @@ public final class BuddyModel: ObservableObject {
             due.forEach { $0.1() }
         }
         // idle breathing 2 s after the last state change
-        if !Theme.Motion.reduce, flight == nil, t - lastStateChange > 2 {
+        if state != .listening, !Theme.Motion.reduce, flight == nil, t - lastStateChange > 2 {
             p.breath = (1 - cos(2 * .pi * (t - lastStateChange - 2) / Theme.Buddy.breathPeriod)) / 2
         } else {
             p.breath = 0

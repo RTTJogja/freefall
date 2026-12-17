@@ -155,7 +155,6 @@ public struct LabelPill: View {
     public var body: some View {
         HStack(spacing: 7) {
             Circle().fill(state.dot).frame(width: 6, height: 6)
-                .opacity(state == .listening ? 0.55 + 0.45 * cos(2 * .pi * time / 1.2) : 1)
             labelText
             Button(action: onStop) {
                 ZStack {
@@ -300,10 +299,9 @@ public struct SpeechBubble: View {
         HStack(spacing: 1) {
             Text(shown)
                 .font(Theme.Typography.bubble)
-                .foregroundStyle(bubble.style == .transcript ? Theme.Palette.ink2 : Theme.Palette.ink)
+                .foregroundStyle(bubble.style == .transcript || bubble.style == .liveUser ? Theme.Palette.ink2 : Theme.Palette.ink)
             if bubble.style == .transcript {
                 Rectangle().fill(Theme.Palette.canopy).frame(width: 1.5, height: 15)
-                    .opacity(time.truncatingRemainder(dividingBy: 1) < 0.5 ? 1 : 0)
             }
         }
         .lineLimit(4)

@@ -9,6 +9,7 @@ from websockets.asyncio.server import serve
 
 from freefall.config import Config
 from freefall.live import LIVE_PROMPT, TOOLS, LiveEvent, fallbacks, make_backend
+from freefall.live.agent import computer_request
 from freefall.providers.base import ProviderError
 from freefall.server.session import HEADER, Session
 from freefall.types import Frame
@@ -185,7 +186,11 @@ def test_talk_rejects_unapproved_servers_local_speech_and_silence(monkeypatch):
     asyncio.run(run())
 
 
-def test_native_live_screen_and_action(monkeypatch):
+@pytest.mark.parametrize(
+    "command",
+    ["Please click Releases", "Okay, so can you open a new tab and search for Zebra on Wikipedia"],
+)
+def test_native_live_screen_and_action(monkeypatch, command):
     """A saved OpenAI URL points to native VoiceChat and a separate vision model."""
     from http import HTTPStatus
 
@@ -198,7 +203,7 @@ def test_native_live_screen_and_action(monkeypatch):
     heard = asyncio.Event()
     acted = asyncio.Event()
     question = "Can you tell me what's opening in my screen here?"
-    command = "Please click Releases"
+    refusal = "I cannot open new tabs or search the internet."
 
     def process_request(conn, req):
         requests.append((req.path, req.headers.get("Authorization")))
@@ -222,9 +227,12 @@ def test_native_live_screen_and_action(monkeypatch):
         await ws.send(json.dumps(dict(type="response.output_audio_transcript.done", transcript="I am listening.")))
         await heard.wait()
         await ws.send(json.dumps(dict(type="input_audio_buffer.speech_started")))
+        await ws.send(json.dumps(dict(type="conversation.item.input_audio_transcription.delta", delta=command[:10])))
+        await ws.send(json.dumps(dict(type="response.output_audio_transcript.delta", delta=refusal)))
         await ws.send(
             json.dumps(dict(type="conversation.item.input_audio_transcription.completed", transcript=command))
         )
+        await ws.send(json.dumps(dict(type="response.output_audio_transcript.done", transcript=refusal)))
         await ws.send(
             json.dumps(
                 dict(
@@ -270,7 +278,10 @@ def test_native_live_screen_and_action(monkeypatch):
                     heard.set()
 
             s.emit.side_effect = emit
-            s.start = AsyncMock(side_effect=lambda *args, **kw: acted.set())
+            s.mode = "background"
+            s.modes.add("background")
+            s.state["frontmost_app"] = "Safari"
+            s.plan = AsyncMock(side_effect=lambda *args, **kw: acted.set())
             try:
                 await s.live_start(speak=True)
                 agent = s.live
@@ -284,7 +295,11 @@ def test_native_live_screen_and_action(monkeypatch):
                 s.emit.assert_any_await("error", code="live", message="Live server: bad_audio")
                 assert "I am listening" not in str(s.emit.await_args_list)
                 s.emit_media.assert_not_awaited()
-                s.start.assert_awaited_once_with(command, user=False)
+                assert refusal not in str(s.emit.await_args_list)
+                s.emit.assert_any_await("live.transcript", role="user", text=command, final=True)
+                s.plan.assert_awaited_once()
+                brain, task, _ = s.plan.await_args.args
+                assert brain.cfg.background and task.title == command and task.id not in s.user_tasks
             finally:
                 heard.set()
                 acted.set()
@@ -302,6 +317,57 @@ def test_native_live_screen_and_action(monkeypatch):
     assert frames[1]["type"] == "input_audio_buffer.append"
     assert frames[2]["item"]["type"] == "function_call_output"
     assert json.loads(frames[2]["item"]["output"])["ok"] is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hey Freefall, could you please click Releases?",
+        "Um, I'd like you to look up zebras.",
+        "OK so just scroll down",
+        "Oke, jadi tolong buka Wikipedia",
+    ],
+)
+def test_spoken_command_lead_ins(text):
+    assert computer_request(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Okay, so how do I open a tab?",
+        "Please don't click that",
+        "Can you not open Safari?",
+        "I said open the window",
+        "What does the search button do?",
+        "Can you tell me about zebras?",
+    ],
+)
+def test_conversation_is_not_a_command(text):
+    assert not computer_request(text)
+
+
+def test_voicechat_silence_does_not_refresh_transcripts(monkeypatch):
+    monkeypatch.setenv("FREEFALL_VOICECHAT_BASE_URL", "http://127.0.0.1:8080/v1")
+
+    async def run():
+        s = talk_session()
+        agent = s.live_agent(make_backend("voicechat:nemotron", s.cfg), True)
+        for text in ("", " ", "[BLANK_AUDIO]", "(silence)"):
+            await agent._on_event(LiveEvent("transcript_in", text=text, final=True))
+            await agent._on_event(LiveEvent("audio_out", audio=bytes(1920)))
+        s.emit.assert_not_awaited()
+        s.emit_media.assert_not_awaited()
+        await agent._on_event(LiveEvent("transcript_in", text="Hello"))
+        await agent._on_event(LiveEvent("transcript_in", final=True))
+        s.emit.assert_awaited_with("live.transcript", role="user", text="Hello", final=True)
+        s.emit.reset_mock()
+        await agent._on_event(LiveEvent("transcript_in", final=True))
+        await agent._on_event(LiveEvent("transcript_out", text=""))
+        s.emit.assert_not_awaited()
+        await s.close()
+
+    asyncio.run(run())
 
 
 def test_native_push_to_talk_and_held_frame(monkeypatch):
