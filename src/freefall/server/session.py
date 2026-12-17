@@ -851,7 +851,14 @@ class Session:
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
+                already_paused = self.status == "Paused"
+                if self.live and getattr(self.live, "handsfree", None):
+                    self.live.handsfree.cancel_input()
                 await self.stop()
+                if already_paused:
+                    # Repeated interruptions also need an acknowledgement to
+                    # release the client's block on late commands.
+                    await self.emit("computer.label.updated", label="Paused")
                 if d.get("scope") == "escape":
                     await self.live_stop()  # Esc twice ends the live session too
             case "routines.set":

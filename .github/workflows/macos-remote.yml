@@ -26,7 +26,7 @@ jobs:
       - name: Test push-to-talk and Live WebSocket exchanges
         run: |
           python -m pip install --disable-pip-version-check -e ".[dev]"
-          python -m pytest tests/test_live_self_hosted.py tests/test_protocol_spec.py tests/test_open_links.py tests/test_instant_browser_only.py
+          python -m pytest tests/test_live_self_hosted.py tests/test_handsfree.py tests/test_protocol_spec.py tests/test_open_links.py tests/test_instant_browser_only.py
 
   build:
     if: startsWith(github.ref, 'refs/tags/macos-remote-')
@@ -40,7 +40,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Test remote model settings and Live overlay
-        run: swift test --package-path app --filter 'ModelServerTests|liveListeningIsSteady|liveBubblesShowStreaming|bubbleTypesOnThenFades|backgroundLinksRoute|liveRequestClearsOldAnswer'
+        run: swift test --package-path app --filter 'ModelServerTests|LiveStopTests|liveListeningIsSteady|liveBubblesShowStreaming|bubbleTypesOnThenFades|backgroundLinksRoute|liveRequestClearsOldAnswer'
       - name: Build, mount and run bundled brain self-test
         run: scripts/build_dmg.sh --check
       - name: Prepare downloads
@@ -76,4 +76,4 @@ jobs:
           sha256sum -c SHA256SUMS
           gh release create "$TAG" Freefall-macOS.dmg SHA256SUMS --verify-tag --prerelease \
             --title "Freefall for Apple silicon · Remote models" \
-            --notes "macOS 14+ on Apple silicon. Ad-hoc signed and unnotarized. Drag Freefall into Applications. Direct searches on Wikipedia, YouTube, Google, Bing and DuckDuckGo open one search URL. Live clears old answers when a new request arrives and keeps task errors visible. Existing remote model settings still work. See the [setup guide](https://github.com/$GH_REPO/blob/$TAG/docs/remote-models.md)."
+            --notes "macOS 14+ on Apple silicon. Ad-hoc signed and unnotarized. Drag Freefall into Applications. NVIDIA VoiceChat can act on stable partial speech, handle corrections and stop early. Optional on-device interruption and System 1 control selection are in Settings → Models. See the [setup guide](https://github.com/$GH_REPO/blob/$TAG/docs/remote-models.md)."

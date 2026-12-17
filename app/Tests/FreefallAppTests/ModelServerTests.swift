@@ -5,6 +5,27 @@ import Testing
 
 @MainActor
 struct ModelServerTests {
+    @Test func decisionsAreOptionalAndAddressScoped() {
+        let s = onboardingState()
+        let server = ModelServer.systemOne
+        s.liveProvider = "voicechat:nemotron"
+        let base = "https://decision.lan/v1"
+        #expect(server.base(base + "/systemone") == base)
+        #expect(server.base("wss://decision.lan") == nil)
+        s.serverURLs[server.rawValue] = base
+        #expect(s.serverEnvironment[server.urlName] == nil)
+        s.decisionModel = "laya:multilingual"
+        #expect(s.serverEnvironment["FREEFALL_SYSTEMONE_BASE_URL"] == base)
+        #expect(s.serverEnvironment["FREEFALL_SYSTEMONE_MODEL"] == s.decisionModel)
+        #expect(s.serverKeyAccounts["SYSTEMONE_API_KEY"] == server.account(base))
+        #expect(s.recipients(includeLive: true).contains("the System 1 server at decision.lan"))
+        #expect(!s.recipients(includeLive: false).contains("the System 1 server at decision.lan"))
+        let list = Data(#"{"models":[{"name":"laya:multilingual"}]}"#.utf8)
+        #expect(ModelServerEditor.modelIDs(list, server: server) == ["laya:multilingual"])
+        s.decisionModel = ""
+        #expect(s.serverKeyAccounts[server.keyName] == nil)
+    }
+
     @Test func validatesServerURLs() {
         let server = ModelServer.screen
         #expect(server.base(" https://gpu.lan:8443/ ") == "https://gpu.lan:8443/v1")

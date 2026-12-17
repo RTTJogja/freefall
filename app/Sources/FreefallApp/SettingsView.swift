@@ -235,11 +235,17 @@ struct SettingsView: View {
                 Text("OpenAI Realtime Compatible").tag(ModelServer.realtime.rawValue)
                 Text("NVIDIA VoiceChat").tag(ModelServer.voiceChat.rawValue)
             }
+            if liveVendor == "voicechat" || liveVendor == "realtime-compatible" {
+                Toggle("Fast interruption on this Mac", isOn: $state.localLiveStop)
+                Text("For NVIDIA VoiceChat. Uses on-device Speech Recognition for Stop and Cancel when available. Restart Live after enabling.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
             Text("Active: \(state.liveProvider). Enable Speak replies in Voice for audio. Apply a custom server before starting Live.")
                 .font(T.callout).foregroundStyle(P.ink2)
         }
         if let server = ModelServer(rawValue: liveVendor) {
             ModelServerEditor(state: state, server: server).id(server)
+            ModelServerEditor(state: state, server: .systemOne)
         }
     }
 

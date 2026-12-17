@@ -33,6 +33,7 @@ from ..decide.base import Question
 from ..instant import spoken_request
 from ..types import Frame, ToolSpec
 from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
+from .handsfree import HandsFree
 from .resolve import Found, Resolver
 
 
@@ -97,7 +98,7 @@ def computer_request(text: str) -> bool:
     # "how do I open ..." and "please don't click ..." into actions.
     return bool(
         re.match(
-            r"^(?:open|click|double click|right click|go to|navigate|scroll|press|type|select|find|search|"
+            r"^(?:open|click|double click|right click|go to|navigate|scroll|press|type|select|focus|find|search|"
             r"switch|close|copy|paste|move|show me|highlight|point to|draw|write|save|launch|refresh|"
             r"new tab|next tab|previous tab|go back|go forward|reload|look up|"
             r"buka|bukakan|klik|ketik|cari|pilih|tutup|gulir|tekan|pindah|salin|tempel)\b",
@@ -347,6 +348,7 @@ class LiveAgent:
         # Full duplex can start a reply before ASR finalizes. Retain only
         # the start of a reply to actual speech, never a startup greeting.
         self.early_reply: deque[LiveEvent] = deque(maxlen=40)
+        self.handsfree = HandsFree(self) if self.native_voice and getattr(session, "owner", False) is True else None
         self.resolver = resolver
         self.decider = decider
         self.crop_below = crop_below
@@ -510,6 +512,8 @@ class LiveAgent:
         until they have let go of the session. The calling task is left
         alone: `task stop` is itself a tool and has to finish Session.stop
         and send its reply."""
+        if self.handsfree:
+            self.handsfree.invalidate()
         caller = asyncio.current_task()
         cancelled = [t for t in list(self.tasks) if t is not caller and not t.done()]
         for t in cancelled:
@@ -627,7 +631,11 @@ class LiveAgent:
             try:
                 # Same planner, mode, instant commands and confirmations as
                 # typed input. Remote transcripts cannot create user memories.
-                await self.s.start(question, user=False)
+                if self.handsfree and not self.single_turn and await self.handsfree.route(question):
+                    return
+                started = await self.s.start(question, user=False)
+                if self.handsfree and not self.single_turn:
+                    await self.handsfree.monitor(question, started)
             except Exception as exc:
                 from ..redact import error_text
 
@@ -645,6 +653,11 @@ class LiveAgent:
 
     async def _on_event(self, ev: LiveEvent) -> None:
         s = self.s
+        hands = self.handsfree if not self.single_turn else None
+        if hands and ev.kind == "activity" and ev.active and not hands.begin(ev.item_id):
+            return
+        if hands and ev.kind == "transcript_in" and not hands.accepts(ev.item_id):
+            return
         if self.waiting_for_speech and ev.kind in ("audio_out", "transcript_out"):
             if self.user_text:
                 self.early_reply.append(ev)
@@ -702,6 +715,8 @@ class LiveAgent:
                     return
             self.trace.append({"t": round(s.clock.now(), 3), "user": transcript[-200:]})
             await s.emit("live.transcript", role="user", text=transcript[-400:], final=ev.final)
+            if hands:
+                text = await hands.revise(clean_transcript(transcript), ev.final) or ""
             if ev.final and self.duplex and is_stop(text):
                 await self._spoken_stop()
             elif (

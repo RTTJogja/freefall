@@ -62,7 +62,7 @@ public enum Disclosure {
     /// Servers the user runs: named only when their address is not loopback.
     private static let selfHosted: [String: String] = [
         "ollama": "Ollama", "lmstudio": "LM Studio", "vllm": "vLLM", "nemotron": "Nemotron", "openai-compatible": "model",
-        "realtime-compatible": "Realtime", "voicechat": "VoiceChat",
+        "realtime-compatible": "Realtime", "voicechat": "VoiceChat", "systemone": "System 1",
     ]
 
     /// Stands in for the speech-to-text of an older brain that reports its

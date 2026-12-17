@@ -27,7 +27,7 @@ struct ModelServerEditor: View {
     private var token: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        Section(header: FormHeader(server == .screen ? "Screen and planning" : "Live server")) {
+        Section(header: FormHeader(server == .systemOne ? "System 1 · Live decisions" : server == .screen ? "Screen and planning" : "Live server")) {
             if server == .screen {
                 Text("Active: \(state.providerSpec)").font(T.callout).foregroundStyle(P.ink2)
             }
@@ -49,7 +49,7 @@ struct ModelServerEditor: View {
                     Button("Remove key on Apply") { hasKey = false; removeKey = true; key = ""; status = "Apply to remove the saved key." }
                 }
             }
-            if server == .screen {
+            if server == .screen || server == .systemOne {
                 HStack {
                     Button(busy ? "Checking…" : "Load models") { Task { await loadModels() } }
                         .disabled(base == nil || busy)
@@ -59,8 +59,21 @@ struct ModelServerEditor: View {
                         }
                     }
                 }
-                Text("Choose a vision model that accepts screenshots via Chat Completions. You can also enter its ID manually.")
+                if server == .systemOne {
+                    Text("Optional Jev-compatible server. Receives spoken text and control names for Live, never screenshots. Safety checks stay separate.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                    if !state.decisionModel.isEmpty {
+                        Button("Disable System 1") {
+                            state.endLive(notify: true)
+                            state.decisionModel = ""
+                            state.applyBrainSettings()
+                            status = "Disabled"
+                        }
+                    }
+                } else {
+                    Text("Choose a vision model that accepts screenshots via Chat Completions. You can also enter its ID manually.")
                     .font(T.callout).foregroundStyle(P.ink2)
+                }
             } else {
                 Text(server == .voiceChat
                     ? "VoiceChat hears your microphone. When you ask about the screen, Freefall sends a snapshot to the separate vision model. Enable Speak replies in Voice for audio."
@@ -84,6 +97,7 @@ struct ModelServerEditor: View {
             case .screen: model = state.provider == ModelServer.provider ? state.model :
                 (state.defaults.string(forKey: "screenServerModel") ?? BrainLaunch.provider(named: ModelServer.provider).defaultModel)
             case .realtime: model = state.defaults.string(forKey: "realtimeServerModel") ?? ""
+            case .systemOne: model = state.decisionModel.isEmpty ? "laya:multilingual" : state.decisionModel
             case .voiceChat: model = "NVIDIA-NemotronLabs-VoiceChat-11B"
             }
         }
@@ -103,7 +117,9 @@ struct ModelServerEditor: View {
         removeKey = false
         state.endLive(notify: true)
         state.serverURLs[server.rawValue] = base
-        if server == .screen {
+        if server == .systemOne {
+            state.decisionModel = modelID
+        } else if server == .screen {
             state.defaults.set(modelID, forKey: "screenServerModel")
             state.provider = ModelServer.provider
             state.model = modelID
@@ -112,6 +128,7 @@ struct ModelServerEditor: View {
             state.liveProvider = server.rawValue + ":" + modelID
         }
         switch server {
+        case .systemOne: status = "Saved. Turn on Live to use System 1."
         case .screen: status = "Saved. Ready to try a task."
         case .realtime: status = "Saved. Check Settings → Voice for push to talk, or turn on Live."
         case .voiceChat: status = "Saved. Hold the talk keys or turn on Live."
@@ -121,6 +138,15 @@ struct ModelServerEditor: View {
         } else {
             state.applyBrainSettings()
         }
+    }
+
+    static func modelIDs(_ data: Data, server: ModelServer) -> [String] {
+        if server == .systemOne,
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let rows = object["models"] as? [[String: Any]] {
+            return Array(Set(rows.compactMap { $0["name"] as? String })).sorted()
+        }
+        return Array(Set(AppState.ollamaModelNames(data) ?? [])).sorted()
     }
 
     @MainActor private func loadModels() async {
@@ -141,7 +167,7 @@ struct ModelServerEditor: View {
             let (data, response) = try await session.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard code == 200 else { status = "HTTP \(code). Check the URL or key."; return }
-            models = Array(Set(AppState.ollamaModelNames(data) ?? [])).sorted()
+            models = Self.modelIDs(data, server: server)
             status = models.isEmpty ? "No models listed. Enter the ID manually." : "Received \(models.count) model IDs."
         } catch { status = "Cannot reach server. Check the URL and certificate." }
     }

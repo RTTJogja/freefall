@@ -76,6 +76,7 @@ class LiveEvent:
     audio: bytes = b""
     active: bool = False
     usage: Usage | None = None
+    item_id: str = ""
 
 
 class LiveBackend(Protocol):

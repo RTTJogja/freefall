@@ -211,13 +211,15 @@ class OpenAIRealtimeBackend:
             elif kind == "response.output_audio.delta":
                 yield LiveEvent("audio_out", audio=base64.b64decode(ev.get("delta", "")))
             elif kind == "conversation.item.input_audio_transcription.delta":
-                yield LiveEvent("transcript_in", text=ev.get("delta", ""))
+                yield LiveEvent("transcript_in", text=ev.get("delta", ""), item_id=ev.get("item_id", ""))
             elif kind == "conversation.item.input_audio_transcription.completed":
-                yield LiveEvent("transcript_in", text=ev.get("transcript", ""), final=True)
+                yield LiveEvent(
+                    "transcript_in", text=ev.get("transcript", ""), final=True, item_id=ev.get("item_id", "")
+                )
             elif kind == "input_audio_buffer.speech_started":
-                yield LiveEvent("activity", active=True)
+                yield LiveEvent("activity", active=True, item_id=ev.get("item_id", ""))
             elif kind == "input_audio_buffer.speech_stopped":
-                yield LiveEvent("activity", active=False)
+                yield LiveEvent("activity", active=False, item_id=ev.get("item_id", ""))
             elif kind == self.function_call_event:
                 if kind == "response.output_item.done":
                     # The argument stream can end even when the call is interrupted.

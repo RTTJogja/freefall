@@ -424,6 +424,13 @@ final class AppState: ObservableObject {
     var pendingText: [PendingText] = []
     var forcedMode: InputMode?
     var session: ClientSession?
+    private let stopListener = LiveStopListener()
+    @Published var localLiveStop = false {
+        didSet {
+            defaults.set(localLiveStop, forKey: "localLiveStop")
+            if !localLiveStop { stopListener.stop() }
+        }
+    }
     let mic: any MicrophoneStreaming
     var audioSeq: UInt32 = 0
     /// Monotonic clock for the microphone arrival watchdog; replaced in tests.
@@ -511,6 +518,8 @@ final class AppState: ObservableObject {
         privateApp = d.string(forKey: "privateApp") ?? ""
         consent = Disclosure.Consent()
         speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
+        localLiveStop = d.bool(forKey: "localLiveStop")
+        decisionModel = d.string(forKey: "liveDecisionModel") ?? ""
         serverURLs = d.dictionary(forKey: "serverURLs") as? [String: String] ?? [:]
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
@@ -572,11 +581,21 @@ final class AppState: ObservableObject {
         return args
     }
 
+    @Published var decisionModel = "" {
+        didSet { defaults.set(decisionModel, forKey: "liveDecisionModel") }
+    }
+
     var activeServers: [ModelServer: String] {
         guard !firstLook else { return [:] }
         var urls: [ModelServer: String] = [:]
         for server in ModelServer.allCases {
-            let selected = server == .screen ? provider == ModelServer.provider : liveProvider.hasPrefix(server.rawValue + ":")
+            let selected: Bool
+            switch server {
+            case .systemOne: selected = !decisionModel.isEmpty &&
+                (liveProvider.hasPrefix("voicechat:") || liveProvider.hasPrefix("realtime-compatible:"))
+            case .screen: selected = provider == ModelServer.provider
+            case .voiceChat, .realtime: selected = liveProvider.hasPrefix(server.rawValue + ":")
+            }
             if selected { urls[server] = server.base(brainBaseURL(vendor: server.rawValue) ?? "") ?? server.defaultURL }
         }
         return urls
@@ -589,6 +608,7 @@ final class AppState: ObservableObject {
     var serverEnvironment: [String: String] {
         let servers = activeServers
         var env = Dictionary(uniqueKeysWithValues: servers.map { ($0.key.urlName, $0.value) })
+        if servers[.systemOne] != nil { env["FREEFALL_SYSTEMONE_MODEL"] = decisionModel }
         if servers[.screen] != nil {
             env["FREEFALL_PROVIDER"] = providerSpec
             env["FREEFALL_GROUNDER"] = providerSpec
@@ -630,7 +650,7 @@ final class AppState: ObservableObject {
         Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
                               openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
                               voiceLocal: voiceStaysLocal, decider: deciderSpec,
-                              brainSpecs: brainReportsSpecs,
+                              brainSpecs: brainReportsSpecs + (includeLive && activeServers[.systemOne] != nil ? ["systemone"] : []),
                               baseURL: { self.brainBaseURL(vendor: $0) })
     }
 
@@ -1276,9 +1296,19 @@ final class AppState: ObservableObject {
         let gen = audioGeneration
         audioWatch.start(now: audioClock())
         audioWatchLock.unlock()
+        let native = requiresLive && (liveProvider.hasPrefix("voicechat:") ||
+            liveProvider.lowercased().contains("nemotronlabs-voicechat"))
+        if native && localLiveStop {
+            stopListener.interrupt = { [weak self] in
+                guard let self, self.live, self.audioGeneration == gen else { return }
+                self.session?.interruptLive()
+            }
+            stopListener.start(locale: SpeechFallback.locale(voiceLanguage: voiceLanguage))
+        }
         mic.onLevel = { [weak self] lv in
             DispatchQueue.main.async {
                 guard let self, self.audioGeneration == gen else { return }
+                if native && self.live { self.session?.liveMicLevel(lv) }
                 self.overlay.model.setMicLevel(lv)
             }
         }
@@ -1291,6 +1321,12 @@ final class AppState: ObservableObject {
             if requiresLive && !self.live { return }
             self.audioSeq &+= 1
             self.session?.sendAudio(c, seq: self.audioSeq)
+            if native {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.live, self.audioGeneration == gen else { return }
+                    self.stopListener.feed(c)
+                }
+            }
             self.noteAudio(gen, at: self.audioClock())
         }
         stopAudioWatch?()
@@ -1298,6 +1334,7 @@ final class AppState: ObservableObject {
     }
 
     private func endAudioCapture() {
+        stopListener.stop()
         stopAudioWatch?()
         stopAudioWatch = nil
         audioWarningShowing = false

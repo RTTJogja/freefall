@@ -1217,9 +1217,31 @@ public final class ClientSession {
 
     // MARK: - Commands
 
+    private var speechHold: UUID?
+    private var speechEdge = LiveSpeechEdge()
+
+    public func liveMicLevel(_ level: Double) {
+        guard !stopped, speechEdge.update(level: level, now: ProcessInfo.processInfo.systemUptime) else { return }
+        stopSpeaking()
+        guard (busy || planning), executor.held.isEmpty else { return }
+        let ticket = UUID()
+        speechHold = ticket
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, self.speechHold == ticket else { return }
+            self.speechHold = nil
+            self.pump()
+        }
+    }
+
+    public func interruptLive() {
+        guard !stopped else { return }
+        stopSpeaking()
+        halt(nack: .userInput, spoken: true)
+    }
+
     /// Run queued commands one at a time; acknowledge each.
     func pump() {
-        guard inFlight == nil, !queue.isEmpty else { return }
+        guard speechHold == nil, inFlight == nil, !queue.isEmpty else { return }
         let cmd = queue.removeFirst()
         inFlight = cmd
         busy = true
@@ -1377,7 +1399,8 @@ public final class ClientSession {
     }
 
     /// Cancel pending work, release held input, tell the brain.
-    func halt(nack scope: NackScope?) {
+    func halt(nack scope: NackScope?, spoken: Bool = false) {
+        speechHold = nil
         let interruptPlan = scope == .userInput && config.interruptsOnInput && planning && !takeoverPending
         planning = false
         overlay?.model.cancelPreview()  // nothing previewed runs after a stop
@@ -1396,7 +1419,7 @@ public final class ClientSession {
             return executor.releaseAll()
         }
         guard let scope else { return }
-        if interruptPlan || !ids.isEmpty || scope == .escape || !released.isEmpty {
+        if spoken || interruptPlan || !ids.isEmpty || scope == .escape || !released.isEmpty {
             if scope == .userInput { takeoverPending = true }
             send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: released))
             events.log("nack \(scope.rawValue) cmds=\(ids) released=\(released)")
