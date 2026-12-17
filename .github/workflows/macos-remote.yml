@@ -76,4 +76,4 @@ jobs:
           sha256sum -c SHA256SUMS
           gh release create "$TAG" Freefall-macOS.dmg SHA256SUMS --verify-tag --prerelease \
             --title "Freefall for Apple silicon · Remote models" \
-            --notes "macOS 14+ on Apple silicon. Ad-hoc signed and unnotarized. Drag Freefall into Applications. Live now recognizes requests starting with phrases like “Okay, so can you…” and sends the full task to the planner. The listening indicator stays steady in silence and streamed text appears without blinking. Existing remote model settings still work. See the [setup guide](https://github.com/$GH_REPO/blob/$TAG/docs/remote-models.md)."
+            --notes "macOS 14+ on Apple silicon. Ad-hoc signed and unnotarized. Drag Freefall into Applications. Live now recognizes conversational introductions to spoken commands and sends the full task to the planner. The listening indicator stays steady in silence and streamed text appears without blinking. Existing remote model settings still work. See the [setup guide](https://github.com/$GH_REPO/blob/$TAG/docs/remote-models.md)."
