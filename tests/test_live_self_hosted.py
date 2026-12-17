@@ -48,7 +48,9 @@ def test_custom_realtime_exchange(monkeypatch, voice):
                 await backend.send_audio(bytes(160), 24000)
                 assert await backend.send_frame(Frame(b"x", 1, 1, t=0, seq=1)) == (not voice)
                 events = backend.events()
-                assert await anext(events) == LiveEvent("tool_call", call_id="id1", name="find", args={"target": "Back"})
+                assert await anext(events) == LiveEvent(
+                    "tool_call", call_id="id1", name="find", args={"target": "Back"}
+                )
                 await backend.send_tool_result("id1", "find", {"ok": True})
                 assert await anext(events) == LiveEvent("audio_out", audio=b"\x00\x01")
             finally:

@@ -33,13 +33,16 @@ from ..types import Frame, ToolSpec
 from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
 from .resolve import Found, Resolver
 
+
 def live_prompt(*, audio_only: bool = False) -> str:
     context = (
         "You hear the user but cannot see the screen. Use find and act with named targets. Never claim to see the screen."
         if audio_only
         else "You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen)."
     )
-    delegation = "poll status for results" if audio_only else "it works while you keep talking; you get a note when it ends"
+    delegation = (
+        "poll status for results" if audio_only else "it works while you keep talking; you get a note when it ends"
+    )
     return f"""You are Freefall, a voice and screen assistant on the user's {"Windows PC" if sys.platform == "win32" else "Mac"}. {context}
 
 Act with tools as soon as the request is clear, even mid-sentence; harmless steps need no permission. Keep spoken replies to a few words and never read out coordinates.
