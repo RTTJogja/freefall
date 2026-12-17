@@ -218,11 +218,14 @@ def test_element_tables_and_stores_are_the_same():
         assert _jsonable(got) == case["out"], case["in"]
 
 
-def test_event_plans_and_mappings_are_the_same():
+def test_event_plans_and_mappings_are_the_same(monkeypatch):
     from freefall.act import events
     from freefall.act.mapping import Mapping
 
     act = fixture()["act"]
+    # Event descriptions in the fixture use Quartz key codes, even on Windows CI.
+    host(monkeypatch, False)
+    monkeypatch.setattr(events, "sys", keys.sys)
     assert len(act["plans"]) >= 40
     fields = ("kind", "x", "y", "button", "click_state", "keycode", "key", "flags", "text", "dx", "dy", "ms")
     for case in act["plans"]:

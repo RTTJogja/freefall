@@ -8,7 +8,7 @@ rate at rest, and never a held frame. The resolver wakes on a changed frame.
 import asyncio
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 from PIL import Image
 
@@ -133,20 +133,22 @@ def test_resolver_retries_when_a_changed_frame_arrives(monkeypatch):
     async def run():
         ring = FrameRing()
         ring.push(Frame(screen(1), 64, 40, 0.0))
-        answers = [[], [], [target]]
-        query = AsyncMock(side_effect=lambda: answers.pop(0))
+        queries = asyncio.Queue()
+
+        async def query():
+            queries.put_nowait(ring.seq)
+            return [target] if ring.seq == 4 else []
+
         resolver = Resolver(query, None, ring.newest, ring=ring)
         lookup = asyncio.create_task(resolver.find("Open button", wait_s=30))
-        await real_sleep(0.01)
-        assert query.await_count == 1 and not lookup.done()
+        assert await asyncio.wait_for(queries.get(), 2) == 1
         ring.push(Frame(screen(1), 64, 40, 0.1, changed=False))  # a heartbeat: no retry
-        await real_sleep(0.01)
-        assert query.await_count == 1
+        await real_sleep(0.05)
         ring.push(Frame(screen(2), 64, 40, 0.2))  # the screen changed: look again now
-        await real_sleep(0.01)
-        assert query.await_count == 2
+        assert await asyncio.wait_for(queries.get(), 2) == 3
         ring.push(Frame(screen(3), 64, 40, 0.3))
+        assert await asyncio.wait_for(queries.get(), 2) == 4
         found = await asyncio.wait_for(lookup, 1)
-        assert found is not None and found.via == "ax" and query.await_count == 3
+        assert found is not None and found.via == "ax" and queries.empty()
 
     asyncio.run(run())

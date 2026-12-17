@@ -8,12 +8,12 @@ from __future__ import annotations
 import copy
 import importlib.util
 import re
-import struct
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from msi_fixture import pe
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("check_msi", ROOT / "scripts" / "ci" / "check_msi.py")
@@ -138,36 +138,6 @@ def test_a_shortcut_to_the_file_key_and_a_dot_folder_pass():
     t["Directory"].append({"Directory": "dSame", "Directory_Parent": "INSTALLFOLDER", "DefaultDir": ".:src"})
     t["Component"][0]["Directory_"] = "dSame"
     assert check_msi.problems(t) == []
-
-
-def pe(imports: list[str], delay: list[str] = (), *, pe32: bool = False) -> bytes:
-    """A minimal PE file: one section holding import and delay-import descriptors and their names."""
-    va, raw, opt_size = 0x1000, 0x200, 224 if pe32 else 240
-    sec = bytearray(0x200)
-    names_at = 0x100
-    name_rva = {}
-    for n in [*imports, *delay]:
-        name_rva[n] = va + names_at
-        sec[names_at : names_at + len(n) + 1] = n.encode() + b"\0"
-        names_at += len(n) + 1
-    for i, n in enumerate(imports):
-        struct.pack_into("<IIIII", sec, 20 * i, 0, 0, 0, name_rva[n], 0)
-    for i, n in enumerate(delay):
-        struct.pack_into("<II", sec, 0x80 + 32 * i, 1, name_rva[n])
-    head = bytearray(raw)
-    head[:2] = b"MZ"
-    struct.pack_into("<I", head, 0x3C, 0x40)
-    head[0x40:0x44] = b"PE\0\0"
-    struct.pack_into("<HH", head, 0x44, 0x8664, 1)
-    struct.pack_into("<H", head, 0x44 + 16, opt_size)
-    opt = 0x58
-    struct.pack_into("<H", head, opt, 0x10B if pe32 else 0x20B)
-    dd = opt + (96 if pe32 else 112)
-    struct.pack_into("<II", head, dd + 8, va, 20 * (len(imports) + 1))
-    if delay:
-        struct.pack_into("<II", head, dd + 8 * 13, va + 0x80, 32 * (len(delay) + 1))
-    struct.pack_into("<8sIIII", head, opt + opt_size, b".idata", len(sec), va, len(sec), raw)
-    return bytes(head + sec)
 
 
 def test_the_client_must_not_need_the_visual_cpp_runtime():
