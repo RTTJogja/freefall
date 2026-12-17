@@ -23,8 +23,8 @@ env:
   PYTHONDONTWRITEBYTECODE: "1"
   CARGO_TERM_COLOR: never
 
-# Use the Intel pool for checks while the arm64 queue is capacity-limited.
-# The DMG workflows still build and test on Apple silicon.
+# Python and Rust include timing checks calibrated on M-series hardware.
+# Keep those on Apple silicon. Use Intel capacity for Swift and install checks.
 jobs:
   lint:
     name: lint
@@ -64,7 +64,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macos, os: macos-26-intel }
+          - { name: macos, os: macos-15 }
           - { name: ubuntu, os: ubuntu-latest }
           - { name: windows, os: windows-latest }
     steps:
@@ -93,7 +93,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macos, os: macos-26-intel }
+          - { name: macos, os: macos-15 }
           - { name: ubuntu, os: ubuntu-latest }
           - { name: windows, os: windows-latest }
     defaults:
